@@ -392,20 +392,19 @@ static void drawBoxes(const SDL_FRect &at, int w, int h, int ww, int wh) {	// th
 			if (x(b.x1) > x(b.x0) && y(b.y1) > y(b.y0)) over6mark(x(b.x0), y(b.y0), x(b.x1), y(b.y1), 0x50000000u | rgb, 0xf0000000u | rgb); }
 	}
 }
-// Cheats: before each picture, for both players. A player's object leads to the box it is hit in (+90, none: nothing hits it; the game's own is put back) and to its data (+B0): weapon now +53, its rounds +58,
+// Cheats: before each picture, for both players. A player's object leads to its data (+B0): the time nothing hits him after a new life +18 (counts down; items can be picked up meanwhile, at 1 the P1 mark is not drawn), weapon now +53, its rounds +58,
 // the two carried +60/+64 and +68/+6C. Grenades: 3D3B0F, 3D3C0F. All are put back when they fall, never raised. Lives left: 3D3B07, 3D3C07; the clock: 3FB939 (two digits); a fast count down is no clock running and goes on.
 static void cheats(unsigned char *ram, bool fresh) {	// fresh: a save was just loaded, nothing before it counts
-	static struct { unsigned at, weapon[3], left[3], bombs, box, lives; } was[2]; static unsigned clock, clockAt; if (fresh) memset(was, 0, sizeof was), clock = 0;
+	static struct { unsigned at, weapon[3], left[3], bombs, lives; } was[2]; static unsigned clock, clockAt; if (fresh) memset(was, 0, sizeof was), clock = 0;
 	if (ram[0x3fb939] < clock && set6(S_CLOCK)) { if (frameNo - clockAt > 60 && clock - ram[0x3fb939] <= 7) ram[0x3fb939] = clock; clockAt = frameNo; }
 	if (ram[0x3fb939] != clock) clock = ram[0x3fb939], clockAt = frameNo;
 	if (set6(S_ARMOR)) armorFull(ram, fresh);
 	for (int p = 0; p < 2; p++) {
 		const unsigned o = 0x3bce20 + p * 0xb4; unsigned fn, d; memcpy(&fn, ram + o + 8, 4); memcpy(&d, ram + o + 0xb0, 4);
 		if (d >> 24 != 0x8c || fn >> 16 != 0x8c08) { was[p].at = 0; continue; }
-		unsigned box; memcpy(&box, ram + o + 0x90, 4); if (box) was[p].box = box;
-		if (set6(S_INVINCIBLE)) memset(ram + o + 0x90, 0, 4); else if (!box && was[p].box) memcpy(ram + o + 0x90, &was[p].box, 4), was[p].box = 0;
 		unsigned char &lives = ram[0x3d3b07 + p * 0x100]; if (set6(S_INFLIVES) && lives < std::max(was[p].lives, 1u)) lives = std::max(was[p].lives, 1u); was[p].lives = lives;	// (1: with none left the game ends in the same step he dies)
 		unsigned char *a = ram + (d & 0xffffff); auto &w = was[p]; const bool same = w.at == d; w.at = d;
+		short safe; memcpy(&safe, a + 0x18, 2); if (set6(S_INVINCIBLE) && safe < 1) safe = 1, memcpy(a + 0x18, &safe, 2);	// (not the box he is hit in: he picks things up with it too)
 		static const int W[] = {0x53, 0x60, 0x68}, N[] = {0x58, 0x64, 0x6c};
 		for (int i = 0; i < 3; i++) {
 			unsigned short n; memcpy(&n, a + N[i], 2);
