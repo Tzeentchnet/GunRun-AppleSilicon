@@ -6,7 +6,8 @@ This is the Xbox 360 download version. Its program is translated ahead of time a
 - `engine/` our part of the runtime: shaders and HDR, for Direct3D 12 and Vulkan
 - `menu/`, `shade/`, `attack/`, `capture/` the menu, shaders, Score attack and recorder of the other games, with the few
   differences XX needs
-- `linux/`, `compat/` building for Linux, and small headers for the compiler
+- `linux/`, `mac/`, `compat/` building for Linux and for the Mac, and small headers for the compiler
+- `game.cmake` adds `game/` and the folders it needs to the port's `CMakeLists.txt`
 - `rexglue.patch` every line of the runtime that we changed
 - `UPSTREAM.md` repairs taken over from newer versions of the runtime
 
@@ -14,7 +15,7 @@ This is the Xbox 360 download version. Its program is translated ahead of time a
 
 Get [rexglue-MetalSlugXX](https://github.com/FluffyQuack/rexglue-MetalSlugXX) at the commit named in the first lines of
 `rexglue.patch`, with its submodules. Put this folder into it as `xx/`, and apply the patch there. The head of `build.sh`
-explains the rest.
+explains the rest, and [BUILDING.md](../docs/BUILDING.md#xx-on-a-mac) what is different on a Mac.
 
 Not in here: our changes to the port's own folder, `metalslugxx/`. It has no licence of its own, and we want to ask first.
 They are the places in the game that call the code in `game/`, so XX can't be built from this repository yet.
