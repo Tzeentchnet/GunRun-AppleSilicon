@@ -6468,13 +6468,14 @@ int main(int argc, char **argv) {
         }
         const uint64_t workFrom = SDL_GetTicksNS() - aheadPastNs; // (with an early run's time past the frame's)
         aheadPastNs = 0;
-        // (Processor between frames, port/keep_awake.h: Full (0), Light (1), Off (2); Light is Full with run-ahead's 2
-        // frames or more, and with Auto, whatever its level: its measure is the machine at its speed, port/auto_ahead.h)
+        // (Processor between frames, port/keep_awake.h, by its ids: which comes first is not the same on a Mac,
+        // features.cpp; Light is Full with run-ahead's 2 frames or more, and with Auto, whatever its level: its measure
+        // is the machine at its speed, port/auto_ahead.h)
         {
             static const size_t keepAwakeAt = FeatureIndex(std::string("keep_awake"));
-            const int chosen = keepAwakeAt < features.size() ? features[keepAwakeAt] : 0;
+            const std::string &chosen = AllFeatures()[keepAwakeAt].ids[static_cast<size_t>(features[keepAwakeAt])];
             const int runAhead = features[FeatureIndex(ToolkitFeature::RunAhead)];
-            awake::Use(chosen == 2 ? 0 : chosen == 0 || (net == nullptr && (neogecomp::RunAheadFrames(runAhead) >= 2 || runAhead == neogecomp::kRunAheadAuto)) ? 2 : 1);
+            awake::Use(chosen == "rest" ? 0 : chosen != "light" || (net == nullptr && (neogecomp::RunAheadFrames(runAhead) >= 2 || runAhead == neogecomp::kRunAheadAuto)) ? 2 : 1);
         }
         boardNsTop = boardTime.ns; // (the board's frames run in this frame's time: Auto's)
         // (run-ahead's kept frame: taken as the game's next, or the board put back, before anything else of the loop

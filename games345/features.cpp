@@ -98,7 +98,14 @@ namespace {
              "quicker) and gives back battery life: on a Steam Deck, about 1.6 to 2.7 W less, with more frames late. "
              "With run-ahead at 2 frames or more, or Auto, Light is Full. Off: the processor rests as it will. The game plays exactly "
              "the same with any.",
+#ifdef __APPLE__
+             // (Light is the default on a Mac: Full takes 4 to 5 W there, on machines with a battery and often no fan,
+             // and Light under 1 W, with the pictures nearly as even. docs/MAC_FEATURES.md. Full's id is another here:
+             // before, a file could have "full" without the player having chosen it, and is read as the default now)
+             0, {"Light", "Full", "Off"}, {"light", "busy", "rest"}, {"", "rest"}},
+#else
              0, {"Full", "Light", "Off"}, {"full", "light", "rest"}, {"", "rest", "full"}},
+#endif
             // (port/main.cpp's resumeAt: the choice's number is the seconds)
             {"resume_countdown", "Game", "Countdown after the menu",
              "When the menu closes (a state loaded, or only closed), the game waits this long with a countdown over it before "
