@@ -29,7 +29,7 @@ def toolkit(g,out,roms):
     cnf='-DMUSASHI_CNF="ng_musashi_conf.h"';inc=['-I'+str(x) for x in(K/'include',K/'src',K/'tools/m68krecomp',M,str(K)+'-gen')];f=['-w','-O2','-DNDEBUG','-std=gnu11',cnf,*inc]
     o=[b.cc(K/f'tools/m68krecomp/{x}.c',f) for x in('decode','emit','recomp')]+[b.cc(K/'src/romload.c',f)]+([b.cc(R/'x/generator.c',f)] if g=='x' else [b.cc(own/'recomp_main.c',f),b.cc(own/'game.c',f)]);b.wait()
     stub=w/'stub.c';stub.write_text('void ms2_interpreted_column(unsigned a,unsigned b,unsigned c,unsigned d,unsigned e,unsigned f,unsigned g){}\n');exe=w/'translator.exe';shutil.rmtree(w/'roms',ignore_errors=True);roms=unpack(g,roms,w/'roms')
-    run('clang',*o,*([stub] if g!='2' and g!='2t' else []),P/f'objects/toolkit{n}/libmusashi.a','-lm','-o',exe);raw.mkdir(exist_ok=True)
+    run('clang',*o,*([stub] if g!='2' and g!='2t' else []),B.OBJECTS/f'toolkit{n}/libmusashi.a','-lm','-o',exe);raw.mkdir(exist_ok=True)
     print(run(exe,'--rom-path',Path(roms).resolve(),'--out',raw,'--files','16',*([] if g=='x' else ['--entries',E/('1' if g=='1' else '2')/'68000.txt']))[-300:].strip())
     for p in sorted(raw.glob('recomp_*.c')):
         t=p.read_text()

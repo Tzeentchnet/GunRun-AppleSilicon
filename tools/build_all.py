@@ -14,7 +14,7 @@ sys.path.insert(0,str(H));import slugbuild as B;from sums import sums
 L=Path(a.sums) if a.sums else B.P/'expected.txt';want={l.split()[1]:l.split()[0] for l in L.read_text().splitlines() if l.strip()} if L.exists() else {}
 def run(*c):return subprocess.run([sys.executable,*map(str,c)],capture_output=True,text=True,errors='replace')
 if any(n not in('launcher','slug-go','slug-crt') for n in a.names or PROGRAMS):
-    r=run(S/'ready/objects.py')
+    r=run(S/'ready/objects.py',*(['neogecomp','toolkit1','toolkit2','345','x',*(n for n in a.names if n in('1','2','2t','3','4','5'))] if a.names else [])) # (of the translated games only the named ones: nobody has to have all the ROMs)
     if r.returncode:sys.exit('the ready-made objects are not complete:\n'+(r.stdout+r.stderr)[-1500:])
 if MAC:want={} # (nothing to compare with yet)
 wrong=[];before=sums(B.P)

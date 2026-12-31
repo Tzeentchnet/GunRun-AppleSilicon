@@ -46,7 +46,8 @@ for x in[*M.glob('*.txt'),*M.glob('*.md')]:put(x,R/x.name)
 put(S/'launcher/assets/icon/icon.icns',R/'icon.icns')
 version=(S/'launcher/VERSION').read_text().split('\n')[0].strip()
 (C/'Info.plist').write_bytes(plistlib.dumps({'CFBundleName':'GunRun','CFBundleDisplayName':'GunRun','CFBundleIdentifier':'local.gunrun','CFBundleExecutable':'GunRun','CFBundleIconFile':'icon','CFBundlePackageType':'APPL',
- 'CFBundleInfoDictionaryVersion':'6.0','CFBundleShortVersionString':version.split('-')[0],'CFBundleVersion':version.split('-')[0],'LSMinimumSystemVersion':B.X.OLDEST,'LSApplicationCategoryType':'public.app-category.games','NSHighResolutionCapable':True}))
+ 'CFBundleInfoDictionaryVersion':'6.0','CFBundleShortVersionString':version.split('-')[0],'CFBundleVersion':version.split('-')[0],'LSMinimumSystemVersion':B.X.OLDEST,'LSApplicationCategoryType':'public.app-category.games','NSHighResolutionCapable':True,
+ **{f'NS{x}UsageDescription':'GunRun looks for your ROM sets here and keeps your settings and saves beside the app.' for x in('DocumentsFolder','DownloadsFolder','DesktopFolder','RemovableVolumes')}})) # (macOS asks the player before an app may read there, and shows this)
 (OUT/'portable.txt').touch()
 for f in APP.rglob('.DS_Store'):f.unlink()
 for g,x in apps.items(): # (as the app itself. 'parent': SDL gives the program engine/ as its own folder, where the shaders and borders are)
