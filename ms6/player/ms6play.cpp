@@ -1905,7 +1905,12 @@ int main(int argc, char **argv) {
 		if (!vsync) line += " --no-vsync"; if (mute) line += " --mute";
 		STARTUPINFOA si = {sizeof si}; PROCESS_INFORMATION pi; if (CreateProcessA(nullptr, line.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) AllowSetForegroundWindow(pi.dwProcessId);
 #else
-		std::vector<std::string> list = {exeDir + "ms6play", "--roms", roms, "--save", save, "--settings", settingsFile, "--load", "0"};
+#ifdef __APPLE__
+		const std::string self = programFile();
+#else
+		const std::string self = exeDir + "ms6play";
+#endif
+		std::vector<std::string> list = {self, "--roms", roms, "--save", save, "--settings", settingsFile, "--load", "0"};
 		if (!vsync) list.push_back("--no-vsync"); if (mute) list.push_back("--mute");
 		std::vector<char *> call; for (std::string &one : list) call.push_back(one.data()); call.push_back(nullptr);
 		execv(call[0], call.data());	// (only comes back if it could not start)

@@ -39,6 +39,16 @@
 #endif
 namespace fs = std::filesystem;
 
+// A game's program in engine/. On a Mac it may be in an app of its own there (tools/mac_app.py), for Game Mode.
+static fs::path ProgramOf(const fs::path &engine, const std::string &name) {
+#ifdef __APPLE__
+    std::error_code error;
+    const fs::path inside = engine / (name + ".app") / "Contents/MacOS" / name;
+    if (fs::exists(inside, error)) return inside;
+#endif
+    return engine / (name + SLUG_EXE);
+}
+
 // The settings that are read by their place in the list below. The operator's settings (SLUG_OP_...) follow after
 // kOperator.
 enum SettingIndex {
@@ -220,7 +230,7 @@ static const std::vector<recomp::FeatureInfo> &SettingsOf(const std::string &gam
 }
 
 static void ListTraining(const fs::path &engine, const std::string &game) {
-    const fs::path program = engine / ((game == "mslug6" ? "ms6play" : game) + SLUG_EXE);
+    const fs::path program = ProgramOf(engine, game == "mslug6" ? "ms6play" : game);
     std::error_code error;
     if (!fs::exists(program, error)) return;
     std::wstring line = Quote(program.wstring()) + L" --list-training";
@@ -610,7 +620,7 @@ int main(int argc, char **argv) {
         SetEnvironmentVariableW(L"SLUG_CAPTURES",
             (Shared(folder) / "Recordings").c_str());
         if (new_engine) {
-            program = engine / (id + SLUG_EXE);
+            program = ProgramOf(engine, id);
             SetEnvironmentVariableA("NEOGEOMP_WIDTH", std::to_string(width).c_str());
             SetEnvironmentVariableA("NEOGEOMP_EXTENDED", view ? "1" : "0");
             // 0 keeps the game's own limits.
@@ -654,7 +664,7 @@ int main(int argc, char **argv) {
             for (const std::string &one : Neogeo(rom, here)) from.push_back(one);
             if (!Unpack(parts, from, files, why))
                 return Fail(id, why);
-            program = engine / (turbo ? "mslug2t" SLUG_EXE : id + SLUG_EXE);
+            program = ProgramOf(engine, turbo ? "mslug2t" : id);
             SetEnvironmentVariableA("SLUG_SETUP",
                 (std::to_string(fast) + " " + std::to_string(view) + " " + (width == 400 ? "1" : "0") +
                     (full || on_crt ? " 1" : " 0"))

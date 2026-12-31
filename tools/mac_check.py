@@ -24,14 +24,16 @@ def old(n,d):
     return why
 def new(n,d):
     (d/'settings.ini').write_text('[features]\npreset = custom\nrun_ahead = off\n')
-    why=run(d,'log.txt',300,[R/'engine'/n,'--roms',ROMS/f'{n}.zip','--settings','settings.ini','--saves','.',*text('run.txt'),'--state-log','states.txt','--picture-log','pictures.txt','--shot','2400:2400.png'],NEOGECOMP_HIDDEN_WINDOW='1',MSLUG_DIPS='1 4 3 1 60 0',NEOGEOMP_WIDTH='400',NEOGEOMP_EXTENDED='1',NEOGEOMP_CACHE='0')
+    why=run(d,'log.txt',300,[program(n),'--roms',ROMS/f'{n}.zip','--settings','settings.ini','--saves','.',*text('run.txt'),'--state-log','states.txt','--picture-log','pictures.txt','--shot','2400:2400.png'],NEOGECOMP_HIDDEN_WINDOW='1',MSLUG_DIPS='1 4 3 1 60 0',NEOGEOMP_WIDTH='400',NEOGEOMP_EXTENDED='1',NEOGEOMP_CACHE='0')
     for x in('states','pictures'):
         w=(K/f'{n}.{x}').read_text().splitlines();f=d/f'{x}.txt';h=f.read_text().splitlines() if f.exists() else []
         if h!=w:why.append(f'{x}: {len(h)} of {len(w)} there, the first that differs is '+str(next((i+1 for i,(p,q) in enumerate(zip(h,w)) if p!=q),min(len(h),len(w))+1)))
     return why
+def program(n): # (in an app of its own, tools/mac_app.py)
+    t=R/f'engine/{n}.app/Contents/MacOS/{n}';return t if t.exists() else R/'engine'/n
 bad=0
 for n in a.games or 'mslug mslug2 mslug2t mslugx mslug3 mslug4 mslug5'.split():
-    if not (R/'engine'/n).exists():print(n+': not in the app');continue
+    if not program(n).exists():print(n+': not in the app');continue
     if not (ROMS/f'{n}.zip').exists():print(f'{n}: not checked, no {n}.zip');continue
     d=T/n
     if d.exists():shutil.rmtree(d)
