@@ -613,6 +613,21 @@ inline void makeBeyond(int stage, std::function<uint16_t(uint32_t)> romWord, uin
 			}
 			return n;
 		};
+		// columns there that are see-through from top to bottom, whatever their hidden colours are
+		auto clear = [&](const uint8_t *p, int side) {
+			const uint16_t *book = (const uint16_t *)p;
+			for (int n = 0; n < 256; n++)
+			{
+				const int x = side ? 255 - n : n, tx = tw(x >> 1) * 2;
+				for (int y = 0; y < 256; y++)
+				{
+					const uint16_t t = book[p[2048 + tx + tw(y >> 1)] * 4 + (x & 1) * 2 + (y & 1)];
+					if (l == 0 || (l == 1 ? t >> 15 : t >> 12))
+						return n;
+				}
+			}
+			return 256;
+		};
 		for (int side = 0; side < 2; side++)
 		{
 			std::vector<int> lastCol(m.height, -1), fill(m.height, 0), end(m.height, -1);
@@ -636,7 +651,7 @@ inline void makeBeyond(int stage, std::function<uint16_t(uint32_t)> romWord, uin
 				int f = 0, n = 0;
 				for (auto& v : votes)
 					if (v.second > n) { n = v.second; f = v.first; }
-				if (fill[r] < f)
+				if (fill[r] < f && clear(tile(c, r), side) != f)	// (stage 1: two hidden colours in turn, so not flat)
 					f = 0;
 				end[r] = side ? (c + 1) * 256 - f : c * 256 + f;
 				if (stage == 18)
