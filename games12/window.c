@@ -1930,11 +1930,6 @@ bool window_frame(const uint32_t *fb, ng_input_t *in) {
     else if (slug_crt_asks() && !menu_pointer(last))
         return false;
     s_read_was = s_read_at;
-    // Otherwise after the wait, which is up to a frame later.
-    if (!lag_on()) {
-        s_read_at = SDL_GetTicks();
-        read_keys(in);
-    }
     if (fb) {
         s_overlay = 1;
         present(fb);
@@ -1959,7 +1954,8 @@ bool window_frame(const uint32_t *fb, ng_input_t *in) {
     else if (now < s_next_tick)
         SDL_Delay((Uint32)((s_next_tick - now) * 1000 / freq));
     else if (now - s_next_tick > freq / 10) s_next_tick = now;
-    if (lag_on()) lag_read(in);
+    // Only now: read before the wait, a press would be most of a frame old when the game gets it.
+    lag_read(in);
     lag_awake();
     return true;
 }
