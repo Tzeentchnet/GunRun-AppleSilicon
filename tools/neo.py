@@ -2,14 +2,16 @@
 
     tools/neo.py FROM [TO]
 
-FROM: a .neo file, or a folder with some. TO: where the zips go, without it roms/ beside this folder's parent, which git
-leaves alone. Which game a file is stands in its header. Of several versions of a game (AES, MVS, JAMMA) the one GunRun
-knows is taken: every chip has to have the CRC-32 in docs/ROMS.md, or no zip is written. A zip that is there stays.
+FROM: a .neo file, or a folder with some. TO: where the zips go, without it roms/ in this repository, which git leaves
+alone. Which game a file is stands in its header. Of several versions of a game (AES, MVS, JAMMA) the one GunRun knows
+is taken: every chip has to have the CRC-32 in docs/ROMS.md, or no zip is written. A zip that is there stays.
 neogeo.zip is not in a .neo file: it has to be put there by hand. The work is done by tools/neo/neo.cpp, built here
-first; the .neo files are only read.
+first; the .neo files are only read. Needed: clang++ or g++. CXX says which, without it the one the other tools use
+(docs/BUILDING.md) or one on the PATH.
 """
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,12 +31,21 @@ def number(file):
     return int.from_bytes(header[0x28:0x2C], 'little') if len(header) == 0x30 and header[:4] == b'NEO\1' else None
 
 
+def compiler():
+    tools = os.environ.get('SLUG_LLVM', HERE.parents[1] / 'llvm-mingw-20250613-ucrt-x86_64/bin')
+    found = (os.environ.get('CXX') or shutil.which('clang++', path=str(tools)) or shutil.which('clang++')
+             or shutil.which('g++'))
+    return found or sys.exit('A C++ compiler is needed: clang++ or g++. CXX=... says where it is')
+
+
 def build(folder):
-    program = Path(folder) / 'neo'
+    program = Path(folder) / ('neo.exe' if os.name == 'nt' else 'neo')
+    more = ['-static'] if os.name == 'nt' else ['-pthread']  # (Windows: the compiler's libraries aren't on the PATH)
+    # (SDKROOT: set but empty, it stops a Mac's compiler)
     environment = {name: value for name, value in os.environ.items() if name != 'SDKROOT' or value}
-    subprocess.run(['clang++', '-std=c++20', '-O2', HERE / 'neo/neo.cpp', '-lz', '-o', program], check=True,
-                   env=environment)
-    return program
+    done = subprocess.run([compiler(), '-std=c++20', '-O2', *more, str(HERE / 'neo/neo.cpp'), '-o', str(program)],
+                          env=environment)
+    return program if done.returncode == 0 else sys.exit('tools/neo/neo.cpp could not be built')
 
 
 def names():
@@ -44,7 +55,7 @@ def names():
 
 
 def pack(folder, target):
-    """The chips in one zip, always the same bytes"""
+    """The chips in one zip, always with the same date"""
     part, listed = target.with_suffix('.part'), names()
     chips = {}
     for file in Path(folder).iterdir():
@@ -63,6 +74,8 @@ def main():
         sys.exit(__doc__)
     source = Path(sys.argv[1])
     target = Path(sys.argv[2]) if len(sys.argv) == 3 else HERE.parent / 'roms'
+    if not source.exists():
+        sys.exit(f'{source}: not found')
     files = {}
     for file in sorted(source.glob('*.neo')) if source.is_dir() else [source]:
         if name := SETS.get(number(file)):
@@ -84,10 +97,11 @@ def main():
                     done = subprocess.run([program, name, file, chips], capture_output=True, text=True)
                     if done.returncode == 0:
                         pack(chips, zipped)
-                        print(f'{zipped.name}: {len(done.stdout.splitlines())} chips, all as in docs/ROMS.md, from {file.name}')
+                        count = len(done.stdout.splitlines())
+                        print(f'{zipped.name}: {count} chips, all as in docs/ROMS.md, from {file.name}')
                         break
-                    wrong = [line for line in done.stdout.splitlines() if line.endswith('WRONG')]
-                    said.append(f'  {file.name}: {done.stderr.strip() or "another version of the game: " + ", ".join(wrong)}')
+                    wrong = ', '.join(line.split()[0] for line in done.stdout.splitlines() if line.endswith('WRONG'))
+                    said.append(f'  {file.name}: {done.stderr.strip() or "other chips than in docs/ROMS.md: " + wrong}')
             else:
                 missing.append(name)
                 print('\n'.join([f'{zipped.name}: not made', *said]))

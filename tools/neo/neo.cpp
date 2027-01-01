@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// neo SET FILE.neo FOLDER: takes a .neo file (one file for a whole cartridge: TerraOnion's, also what the MiSTer core reads)
-// apart into the chips a MAME set has, which is what GunRun's loaders and translators look for. tools/neo.py runs it and packs the zip.
+// neo SET FILE.neo FOLDER: takes a .neo file (one file for a whole cartridge) apart into the chips a MAME set has,
+// which is what GunRun's loaders and translators look for. tools/neo.py builds and runs it and packs the zip.
 //
-// A .neo file of 3, 4 or 5 holds the cartridge already decrypted, the chips are encrypted. So what
-// lib/neogecomp/machine/neogeo_cart.cpp does when a set is loaded (Protect) is done the other way round here: every step
-// is an XOR or puts bytes in another order, so nothing is lost. The sprites' key is found as over there, by trying all
-// 256, and never stored. Every chip's CRC-32 has to be the one MAME lists (cart_layouts.inc): what this writes is the
-// chip, bit for bit, or the program says which one is not and ends with 1.
+// A .neo file of 3, 4 or 5 holds the cartridge already decrypted, but the chips are encrypted. So what
+// lib/neogecomp/machine/neogeo_cart.cpp does when a set is loaded is done the other way round here. Every step is an
+// XOR or puts bytes in another order, so nothing is lost. The sprites' key is found as over there, by trying all 256.
+// Every chip has to have the CRC-32 that MAME lists (cart_layouts.inc): what this writes is the chip, bit for bit, or
+// the program says which one is not and ends with 1.
+//
+// The algorithms are those of MAME's src/devices/bus/neogeo/prot_cmc.cpp, prot_sma.cpp, prot_pcm2.cpp and
+// prot_pvc.cpp (BSD-3-Clause; copyright-holders: S. Smith, David Haywood, Fabio Priuli, iq_132). See
+// THIRD_PARTY_NOTICES.md.
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -20,8 +24,6 @@
 #include <string>
 #include <thread>
 #include <vector>
-
-#include <zlib.h>
 
 namespace {
 #include "../../lib/neogecomp/third_party/neogeo-launcher/cart_prot_tables.inc"
@@ -57,8 +59,25 @@ constexpr Other kOthers[] = {
     {"mslug5", nullptr, 0, "268-m1.m1", 0x4a5a6e0e},
 };
 
+// CRC-32 as in a zip (here, so that no library is needed)
+constexpr std::array<uint32_t, 256> kCrc = [] {
+    std::array<uint32_t, 256> table{};
+    for (uint32_t i = 0; i < 256; i++) {
+        uint32_t value = i;
+        for (int bit = 0; bit < 8; bit++) {
+            value = value & 1 ? value >> 1 ^ 0xEDB88320u : value >> 1;
+        }
+        table[i] = value;
+    }
+    return table;
+}();
+
 uint32_t Crc(const Bytes &bytes) {
-    return static_cast<uint32_t>(crc32(0, bytes.data(), static_cast<uInt>(bytes.size())));
+    uint32_t value = ~0u;
+    for (const uint8_t byte : bytes) {
+        value = value >> 8 ^ kCrc[(value ^ byte) & 0xFF];
+    }
+    return ~value;
 }
 
 uint32_t Bitswap(uint32_t value, std::initializer_list<int> bits) {
@@ -72,12 +91,15 @@ uint32_t Bitswap(uint32_t value, std::initializer_list<int> bits) {
 
 // ---- The sprites (CMC42 in 3, CMC50 in 4 and 5) ----
 struct CmcTables {
-    const uint8_t *type0_t03, *type0_t12, *type1_t03, *type1_t12, *xor8_15a, *xor8_15b, *xor16_23a, *xor16_23b, *xor0_7;
+    const uint8_t *type0_t03, *type0_t12, *type1_t03, *type1_t12;
+    const uint8_t *xor8_15a, *xor8_15b, *xor16_23a, *xor16_23b, *xor0_7;
 };
-const CmcTables kCmc42{kof99_type0_t03, kof99_type0_t12, kof99_type1_t03, kof99_type1_t12, kof99_address_8_15_xor1,
-                       kof99_address_8_15_xor2, kof99_address_16_23_xor1, kof99_address_16_23_xor2, kof99_address_0_7_xor};
-const CmcTables kCmc50{kof2000_type0_t03, kof2000_type0_t12, kof2000_type1_t03, kof2000_type1_t12, kof2000_address_8_15_xor1,
-                       kof2000_address_8_15_xor2, kof2000_address_16_23_xor1, kof2000_address_16_23_xor2, kof2000_address_0_7_xor};
+const CmcTables kCmc42{kof99_type0_t03,          kof99_type0_t12,          kof99_type1_t03,
+                       kof99_type1_t12,          kof99_address_8_15_xor1,  kof99_address_8_15_xor2,
+                       kof99_address_16_23_xor1, kof99_address_16_23_xor2, kof99_address_0_7_xor};
+const CmcTables kCmc50{kof2000_type0_t03,          kof2000_type0_t12,          kof2000_type1_t03,
+                       kof2000_type1_t12,          kof2000_address_8_15_xor1,  kof2000_address_8_15_xor2,
+                       kof2000_address_16_23_xor1, kof2000_address_16_23_xor2, kof2000_address_0_7_xor};
 
 void CmcPair(const CmcTables &t, uint8_t &c0, uint8_t &c1, uint8_t r0, uint8_t r1, const uint8_t *hi, const uint8_t *lo,
              const uint8_t *table1, uint32_t base, uint32_t invert) {
@@ -179,7 +201,8 @@ int M1From(int address, uint16_t key) {
     uint32_t aux = static_cast<uint32_t>(address & 0xFFFF);
     aux ^= Bitswap(key, {12, 0, 2, 4, 8, 15, 7, 13, 10, 1, 3, 6, 11, 9, 14, 5});
     const int *q = kP1[block];
-    aux = Bitswap(aux, {q[15], q[14], q[13], q[12], q[11], q[10], q[9], q[8], q[7], q[6], q[5], q[4], q[3], q[2], q[1], q[0]});
+    aux = Bitswap(aux, {q[15], q[14], q[13], q[12], q[11], q[10], q[9], q[8],
+                        q[7], q[6], q[5], q[4], q[3], q[2], q[1], q[0]});
     aux ^= m1_address_0_7_xor[(aux >> 8) & 0xFF];
     aux ^= static_cast<uint32_t>(m1_address_8_15_xor[aux & 0xFF]) << 8;
     aux = Bitswap(aux, {7, 15, 14, 6, 5, 13, 12, 4, 11, 3, 10, 2, 9, 1, 8, 0});
@@ -237,7 +260,8 @@ void SmaEncrypt3(Bytes &p) {
             std::copy_n(&block[2 * j], 2, &p[bank + 2 * from]);
         }
     }
-    static constexpr int kData[16] = {4, 11, 14, 3, 1, 13, 0, 7, 2, 8, 12, 15, 10, 9, 5, 6}; // (bit 15 comes from bit 4 ...)
+    // (bit 15 comes from bit 4, and so on)
+    static constexpr int kData[16] = {4, 11, 14, 3, 1, 13, 0, 7, 2, 8, 12, 15, 10, 9, 5, 6};
     for (size_t i = 0x100000; i < 0x900000; i += 2) {
         const uint32_t word = static_cast<uint32_t>(p[i] << 8 | p[i + 1]);
         uint32_t chip = 0;
@@ -262,12 +286,14 @@ void PvcEncrypt5(Bytes &p) {
         std::copy_n(&plain[i << 16], 0x10000, &p[Bitswap(i, {1, 0, 3, 2}) << 16]);
     }
     for (uint32_t i = 0x100000; i < 0x800000; i += 0x100) {
-        const uint32_t at = (i & 0xF00000) | ((i & 0xF00) ^ 0x700) | Bitswap(i >> 12 & 0xFF, {5, 4, 7, 6, 1, 0, 3, 2}) << 12;
+        const uint32_t middle = Bitswap(i >> 12 & 0xFF, {5, 4, 7, 6, 1, 0, 3, 2}) << 12;
+        const uint32_t at = (i & 0xF00000) | ((i & 0xF00) ^ 0x700) | middle;
         std::copy_n(&plain[i >= 0x700000 ? i - 0x600000 : i + 0x100000], 0x100, &p[at]);
     }
     for (size_t i = 0x100000; i < 0x800000; i += 4) {
         // (these data lines change places in pairs: the same step both ways)
-        const uint32_t pair = Bitswap(static_cast<uint32_t>(p[i] | p[i + 3] << 8), {15, 14, 13, 12, 10, 11, 8, 9, 6, 7, 4, 5, 3, 2, 1, 0});
+        const uint32_t pair = Bitswap(static_cast<uint32_t>(p[i] | p[i + 3] << 8),
+                                      {15, 14, 13, 12, 10, 11, 8, 9, 6, 7, 4, 5, 3, 2, 1, 0});
         p[i] = static_cast<uint8_t>(pair);
         p[i + 3] = static_cast<uint8_t>(pair >> 8);
     }
@@ -288,7 +314,8 @@ int main(int count, char **words) {
     for (const CartLayout &one : cart_layouts) {
         layout = set == one.name ? &one : layout;
     }
-    const Other *other = std::find_if(std::begin(kOthers), std::end(kOthers), [&](const Other &one) { return set == one.set; });
+    const Other *other =
+        std::find_if(std::begin(kOthers), std::end(kOthers), [&](const Other &one) { return set == one.set; });
     if (!layout || other == std::end(kOthers)) {
         std::fprintf(stderr, "%s: not a set known here\n", set.c_str());
         return 2;
@@ -296,19 +323,23 @@ int main(int count, char **words) {
 
     // The .neo file: a header of 4 KB, then the program, the letters, the sound program, the samples and the sprites
     std::ifstream in(words[2], std::ios::binary);
+    if (!in) {
+        std::fprintf(stderr, "can't be read\n");
+        return 2;
+    }
     const Bytes file((std::istreambuf_iterator<char>(in)), {});
     constexpr size_t kHeader = 0x1000;
     if (file.size() < kHeader || std::memcmp(file.data(), "NEO\1", 4) != 0) {
-        std::fprintf(stderr, "%s: not a .neo file\n", words[2]);
+        std::fprintf(stderr, "not a .neo file\n");
         return 2;
     }
     size_t sizes[6], at = kHeader;
     Bytes parts[6];
     for (int i = 0; i < 6; i++) {
         const uint8_t *n = &file[4 + 4 * static_cast<size_t>(i)];
-        sizes[i] = n[0] | n[1] << 8 | n[2] << 16 | static_cast<size_t>(n[3]) << 24;
+        sizes[i] = static_cast<size_t>(n[0] | n[1] << 8 | n[2] << 16) | static_cast<size_t>(n[3]) << 24;
         if (at + sizes[i] > file.size()) {
-            std::fprintf(stderr, "%s: shorter than its header says\n", words[2]);
+            std::fprintf(stderr, "shorter than its header says\n");
             return 2;
         }
         parts[i].assign(&file[at], &file[at] + sizes[i]);
@@ -316,15 +347,15 @@ int main(int count, char **words) {
     }
     auto &[program, fix, sound, samples, samples_b, sprites] = parts;
     if (program.size() != layout->size[0] || sprites.size() != layout->size[1] || samples.size() != layout->size[2] ||
-        samples_b.size() != layout->size[3]) {
-        std::fprintf(stderr, "%s: another version of the game, its parts have other sizes than %s's\n", words[2], set.c_str());
+        samples_b.size() != layout->size[3] || sound.empty() || sound.size() % 0x10000 != 0) {
+        std::fprintf(stderr, "another version of the game: its parts have other sizes than %s's\n", set.c_str());
         return 1;
     }
 
     // What the cartridge's chips do, the other way round
     const bool encrypted = set == "mslug3" || set == "mslug4" || set == "mslug5";
     if (encrypted && !CmcSolve(set == "mslug3" ? kCmc42 : kCmc50, *layout, sprites)) {
-        std::fprintf(stderr, "%s: no key gives the sprites of %s\n", words[2], set.c_str());
+        std::fprintf(stderr, "another version of the game: no key gives the sprites of %s\n", set.c_str());
         return 1;
     }
     if (set == "mslug3" || set == "mslug5") {
@@ -362,7 +393,8 @@ int main(int count, char **words) {
         std::printf("%s %08x %s\n", name.c_str(), Crc(chip.first), right ? "right" : "WRONG");
         if (right) {
             std::ofstream out(folder + "/" + name, std::ios::binary);
-            out.write(reinterpret_cast<const char *>(chip.first.data()), static_cast<std::streamsize>(chip.first.size()));
+            out.write(reinterpret_cast<const char *>(chip.first.data()),
+                      static_cast<std::streamsize>(chip.first.size()));
             if (!out.flush()) {
                 std::fprintf(stderr, "%s: not written\n", name.c_str());
                 return 2;
