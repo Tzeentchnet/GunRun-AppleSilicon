@@ -144,6 +144,7 @@ private:
     struct BigPictureState {
         bool on = false;
         bool was_full_screen = false;  // (the window before it: as it was again after)
+        bool leave_wanted = false, leave_open = false;  // (the box that asks how to leave: big_picture_leave)
         std::string id;                // the game shown ([big_picture] game)
         unsigned held = 0;             // (the gamepads' directions held, and when they next repeat)
         Uint64 repeat_at = 0;
@@ -166,6 +167,7 @@ private:
     enum { kBigLeft, kBigRight, kBigUp, kBigDown, kBigPlay, kBigVersion };
     BigPictureState big_picture_;
     void close_big_picture();
+    void big_picture_leave();
     void big_picture_frame();
     bool big_picture_event(const SDL_Event& event);
     void big_picture_pads();
@@ -195,6 +197,7 @@ private:
         std::string cover_name;          // (launcher::CollectionGame::cover_name, or "": its name)
         std::string series;              // a collection's game's series (launcher::CollectionGame::series), or ""
         std::string released, added, hardware;  // (launcher::CollectionGame's: for sorting and the hardware choice)
+        std::string blurb;               // (launcher::CollectionGame::blurb, for Big Picture)
         std::string orientation;         // (launcher::CollectionGame's: "Tate", "Yoko" or "", for the screen choice)
         std::string mod_of;              // the id of the game it is a mod or a version of (launcher::CollectionGame::mod_of,
                                          // version_of), or ""
@@ -451,6 +454,7 @@ private:
     void give_shared();  // (a game new to the collection: what the others have of a shared feature)
     void set_preset(const std::string& preset);
     void set_feature(Slot& slot, size_t index, int value);
+    void ask_for_coin(const Slot* one, const std::string& name, int value);
     void set_shared(size_t index, int value, bool everyone = false);
     int shared_value(size_t index) const;
     std::vector<std::string> own_settings(size_t which, bool same);
@@ -759,10 +763,16 @@ private:
     float message_banner(float width, bool below_another);
 #endif
     bool update_tried_ = false;  // (an install was begun: if it fails, the banner stays to say so)
-    void show_update();          // (to the first page, where the update card is)
+    // Checking for a new version, what is new in it, and getting it: one window, from the button at the top, the update
+    // card, the Online page and Big Picture
+    void show_update();
+    void update_window();
+    bool update_wanted_ = false, update_open_ = false;
+    bool update_in_bar_ = false;  // (the top bar had room for the button: the strip under the tabs is not needed)
 #endif
     // A newer version is out (or being installed): the Games row's dot, and the Online page's prompt
     bool update_news() const;
+    bool update_shown() const;  // (its window is open: Big Picture leaves it the keys and the gamepad)
 
     const launcher::Collection* collection_ = nullptr;  // a collection's launcher's (a port's: none)
     SDL_Window* window_;
@@ -893,6 +903,7 @@ private:
     std::chrono::steady_clock::time_point borders_looked_{};
     void more_shaders_row(float width);
     void border_rows(float width);
+    void music_folder_row(float width);
     bool own_shader_feature(const recomp::FeatureInfo& info) const;
     // The rows under the feature: Your own preset and the folder's (set_choice chooses the feature's own choice)
     void own_shader_rows(float width, const FeatureRow& feature, const std::function<void(int)>& set_choice);
@@ -980,6 +991,7 @@ private:
     bool pad_setup_shown_ = false;    // the Controllers page drew the setup in the last frame
     Uint64 pad_setup_since_ = 0;      // when the step began (ten seconds with nothing pressed skips it)
     std::string bind_note_;           // what a left stick push did while an action waited (App::capture)
+    int bind_note_row_ = -1;  // the action it is about: said in its row (-1: below them all)
     std::string pad_setup_note_;      // what the last setup did, shown by its row
     SDL_JoystickID pad_setup_note_pad_ = 0;
     std::map<std::string, std::string> pad_defaults_;  // a controller's mapping as it was before a setup (by GUID), to go back to

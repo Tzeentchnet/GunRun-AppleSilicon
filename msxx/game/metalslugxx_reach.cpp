@@ -3,8 +3,8 @@
 // The game ends a shot when it leaves the 320 pixels of the original screen and stops the players 12 to
 // 28 pixels before them. With the switch on those limits lie msxx_wide_reach() pixels further out, for the players' shots
 // and the players (and the vehicle they sit in) only. Hits need nothing: the game tests them from 160
-// pixels left to 160 pixels right of the screen. Enemies, their shots, spawns, removals, the camera and
-// its stops keep reading the original limits. Off, and in the attract demos (recorded input), nothing here acts.
+// pixels left to 160 pixels right of the screen. The enemies' shots go on to those edges as well. Enemies, spawns, removals, the
+// camera and its stops keep reading the original limits. Off, and in the attract demos (recorded input), nothing here acts.
 
 #include <rex/hook.h>
 
@@ -17,6 +17,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -93,10 +94,31 @@ int ScreenX(const uint8_t* base, uint32_t object) {
   return pose ? S16(base + pose + 0x18) - S16(base + kCameraX) : 0;
 }
 
-// The game's "has this left the screen" helpers serve everybody; wide only for the calls made by the
-// players' shots (return address inside the code of the players' weapons).
+// Everything leaves at the wide edges: enemies and what they fire, items, prisoners, what can be shot. The game's three "has this left
+// the screen" helpers say that something is outside and on its way out, and nearly all who ask delete it then. What comes in is not
+// touched by that. The first time something asks it has the original's edge, so nothing made outside lives longer than it did (the
+// players' shots, asked for from inside the code of their weapons, have the wide one at once).
+constexpr uint32_t kStep = 0x82CF1954;
 bool FromShot(uint32_t lr) {
   return lr >= 0x82252000 && lr < 0x822A2400 && !(lr >= 0x8225A000 && lr < 0x8225C000);
+}
+bool WideEdge(const uint8_t* base, uint32_t object, uint32_t by) {
+  static std::unordered_map<uint32_t, uint32_t> asked;  // object: the step it asked in last
+  static uint32_t last = 0, since = 0;
+  if (!Reach()) return false;
+  const uint32_t step = Get32(base + kStep);
+  if (step - last > 2) {  // (a stage begins)
+    asked.clear();
+    since = step;
+  }
+  last = step;
+  const auto was = asked.find(object);
+  const bool first = step - since > 2 && (was == asked.end() || step - was->second > 2);
+  asked[object] = step;
+  static const char* const log = std::getenv("MSXX_EDGELOG");  // tests; MSXX_EDGE=0: only the players' shots
+  static const bool off = Off("MSXX_EDGE");
+  if (log) std::printf("ASK %u obj %08X from %08X step %08X x %d first %d\n", step, object, by, Get32(base + object + 8), ScreenX(base, object), first);
+  return FromShot(by) || (!first && !off);
 }
 struct WideLimits {
   WideLimits(uint8_t* base, bool on) : base_(base), on_(on) {
@@ -132,25 +154,61 @@ void msxx_wide_shot_x(PPCRegister& r) {
 
 extern "C" REX_FUNC(__imp__sub_82245530);
 extern "C" REX_FUNC(sub_82245530) {
-  WideLimits wide(base, FromShot(uint32_t(ctx.lr)) && Reach());
+  WideLimits wide(base, WideEdge(base, ctx.r3.u32, uint32_t(ctx.lr)));
   const uint32_t object = ctx.r3.u32, by = uint32_t(ctx.lr);
   __imp__sub_82245530(ctx, base);
   if (ctx.r3.u32) msxx_ghost_out(object, by);
 }
 extern "C" REX_FUNC(__imp__sub_82245980);
 extern "C" REX_FUNC(sub_82245980) {
-  WideLimits wide(base, FromShot(uint32_t(ctx.lr)) && Reach());
+  WideLimits wide(base, WideEdge(base, ctx.r3.u32, uint32_t(ctx.lr)));
   const uint32_t object = ctx.r3.u32, by = uint32_t(ctx.lr);
   __imp__sub_82245980(ctx, base);
   if (ctx.r3.u32) msxx_ghost_out(object, by);
 }
 
-extern "C" REX_FUNC(__imp__sub_82245268);  // a third one, with its own margins
+extern "C" REX_FUNC(__imp__sub_82245268);  // a third one, with its own margins: there the box (x, y, width, height) is made larger
 extern "C" REX_FUNC(sub_82245268) {
   const uint32_t object = ctx.r3.u32, by = uint32_t(ctx.lr);
+  if (WideEdge(base, object, by)) {
+    const uint32_t box = ctx.r4.u32 + rex::memory::detail::PhysicalHostOffset(ctx.r4.u32), own = ctx.r1.u32 - 1024;  // (below the caller's stack)
+    const int more = msxx_wide_reach();
+    Put32(base + own, uint32_t(S16(base + box) - more) << 16 | uint16_t(S16(base + box + 2)));
+    Put32(base + own + 4, uint32_t(S16(base + box + 4) + 2 * more) << 16 | uint16_t(S16(base + box + 6)));
+    ctx.r4.u64 = own;
+  }
   __imp__sub_82245268(ctx, base);
   if (ctx.r3.u32) msxx_ghost_out(object, by);
 }
+
+// Mission 5's boss: once beaten its three parts drive out to the right and stop just past the original's edge, so their rear stood in
+// the wide picture until the mission's end. Drawing only: from there on they are drawn driving on, 15 px a step as they came, until they
+// are out. Where they are for the game stays: it still throws things out of them.
+static uint32_t DrivenOut(uint8_t* base, uint32_t object) {
+  if (!Reach() || !msxx_wide_reach()) return 0;
+  struct Part { uint32_t handler, waits, after, last, count; };  // its step function; its states once it has stopped; where the first one counts down from 40
+  static constexpr Part kParts[] = {{0x823A2870, 0x823A4568, 0x823A4118, 0x823A2C10, 12}, {0x823A30B0, 0x823A4728, 0x823A41F0, 0x823A3460, 10},
+                                    {0x823A3A58, 0x823A48E8, 0x823A4330, 0x823A3DE0, 10}};
+  for (int up = 0; object >= 0x82D7D6A0 && object < 0x82D7D6A0 + 255 * 196 && up < 5; ++up, object = Get32(base + object + 0x18))
+    for (const Part& p : kParts) {
+      const uint32_t state = Get32(base + object + 0xC0);
+      if (Get32(base + object + 8) != p.handler || !state) continue;
+      const uint32_t now = Get32(base + state);
+      return now == p.waits ? std::clamp(40 - S16(base + state + p.count), 0, 5) * 15 : now == p.after || now == p.last ? 75 : 0;
+    }
+  return 0;
+}
+template <class Draw> static void DrawDriven(uint8_t* base, uint32_t object, Draw draw) {
+  const uint32_t by = DrivenOut(base, object) << 16, pose = by ? Get32(base + object + 0x88) : 0;
+  const uint32_t x = pose ? Get32(base + pose + 0x18) : 0;
+  if (pose) Put32(base + pose + 0x18, x + by);
+  draw();
+  if (pose) Put32(base + pose + 0x18, x);
+}
+extern "C" REX_FUNC(__imp__ms_render_list_add_sprite);  // the game's two ways to draw an object
+extern "C" REX_FUNC(ms_render_list_add_sprite) { DrawDriven(base, ctx.r3.u32, [&] { __imp__ms_render_list_add_sprite(ctx, base); }); }
+extern "C" REX_FUNC(__imp__ms_obj_anim_stream_emit_sprite);
+extern "C" REX_FUNC(ms_obj_anim_stream_emit_sprite) { DrawDriven(base, ctx.r3.u32, [&] { __imp__ms_obj_anim_stream_emit_sprite(ctx, base); }); }
 
 // Test runs: player 1 gets a weapon the way an item gives it. The call goes below the caller's stack.
 extern "C" REX_FUNC(sub_8227C3C8);

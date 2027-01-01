@@ -788,6 +788,11 @@ private:
         namespace fs = std::filesystem;
         const int number = Number(id);
         if (number != kYourOwnShader) {
+#ifdef MS6_HALF_SIZE // 6 draws its soldiers at half the size of its picture: these two are made for that
+            if (id == "xbrz" || id == "scalefx") {
+                return recomp::shaders::Utf8(BuiltInShaders() / "slug" / ("6-" + id + ".slangp"));
+            }
+#endif
             return recomp::shaders::Utf8(BuiltInShaders() / kSlugShaders[number].file);
         }
         std::string name = id.substr(4);
@@ -918,7 +923,7 @@ private:
         case kEvery:
             return every_;
         case kHdr:
-            return hdr.On() && hdr.CanChoose();
+            return hdr.CanChoose() ? hdr.Mode() : 0;
         case kDriver:
             return driver_;
         case kOn:
@@ -980,7 +985,10 @@ private:
         }
         if (row == kHdr) {
             if (hdr.CanChoose()) {
-                hdr.Choose(v != 0);
+                hdr.Choose(v);
+                if (port::Shading *shading = open()) {
+                    shading->SetLook(hdr.look);
+                }
                 Follow();
                 Note(v && !hdr.Use() ? hdr.Description() : "");
             }

@@ -411,6 +411,8 @@ struct CollectionGame {
     // stands), or nullptr: not said. When the games name both, the Games page and the Library's Filter & Sort have a
     // choice of which to list, as for the hardware. (Last, as genre: `c.games.back().orientation = "Tate"`.)
     const char *orientation = nullptr;
+    // What the game is, in a sentence or two, for Big Picture; nullptr: nothing is said
+    const char *blurb = nullptr;
 };
 
 // A choice of a multi-game mode's: a row of its card on the Multi game page, kept in launcher.ini under

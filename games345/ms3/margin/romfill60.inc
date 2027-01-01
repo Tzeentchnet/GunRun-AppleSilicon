@@ -1491,8 +1491,12 @@ inline bool cell(
     }
     // A scroll that begins inside the wide picture (the camera at its very start): its first columns, turned round
     if (layer.head && u < 16 * layer.lead && u >= 16 * layer.lead - 48 && layer.w >= 3) {
-        const int k = 32 * layer.lead - 1 - u, r = detail::rowat(line, layer.oy, layer.h);
+        int k = 32 * layer.lead - 1 - u;
+        const int r = detail::rowat(line, layer.oy, layer.h);
         if (r < 0 || r >= layer.h) return false;
+        // Mission 1's undersea shaft: its front rock is two columns wide, the second with a ragged edge. From there on the
+        // same rock again instead of the empty third, or an eel behind it shows once more at the wide picture's edge
+        if (layer.base == 0x310000 && k >= 28) k -= 16;
         const size_t at = size_t(k >> 4) * kR + r;
         const uint32_t p = layer.base + 4u * (uint32_t(k >> 4) * layer.h + r);
         t = layer.seen[at] ? layer.tile[at] : detail::pw(prog, p);
@@ -1539,7 +1543,8 @@ inline bool cell(
     px = u & 15;
     py = vv & 15;
     if (tail) {
-        const int k = 2 * layer.w - 1 - c;
+        int k = 2 * layer.w - 1 - c;
+        if (layer.base == 0x310000 && u - 16 * layer.w >= 28) k++; // (the shaft's rock again)
         const size_t at = size_t(k) * kR + r;
         const uint32_t p = layer.base + 4u * (uint32_t(k) * layer.h + r);
         t = layer.seen[at] ? layer.tile[at] : detail::pw(prog, p);

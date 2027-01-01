@@ -27,7 +27,11 @@
 REXCVAR_DEFINE_INT32(fps_counter, 0, "Options", "FPS counter: 1 on, 2 with the game's speed");
 REXCVAR_DEFINE_BOOL(input_lag, false, "Options", "Input lag readout");
 REXCVAR_DEFINE_BOOL(input_display, false, "Options", "Input display");
+REXCVAR_DEFINE_BOOL(boss_health, false, "Options", "Boss health bar");
 REXCVAR_DECLARE(bool, speedrun);
+REXCVAR_DECLARE(bool, boss_rush);
+REXCVAR_DECLARE(int32_t, pause_key);
+REXCVAR_DECLARE(int32_t, step_key);
 REXCVAR_DEFINE_INT32(overlay_opacity, 0, "Options", "0 soft, 1 faint, 2 high contrast");
 REXCVAR_DEFINE_BOOL(fast_forward, false, "Options", "Fast forward: hold Tab or the right stick's click");
 REXCVAR_DEFINE_BOOL(cheat_armor, false, "Options", "Infinite vehicle armor");
@@ -91,6 +95,11 @@ class Overlay : public rex::ui::ImGuiDialog {
       else std::snprintf(text, sizeof text, "%.0f FPS", fps_);
       say(text, 1, io.DisplaySize.x - 16, 12, size);
     }
+    slugboss::DrawBar(metalslugxx::BossNow(), [&](float x0, float y0, float x1, float y1, uint32_t fill, uint32_t edge) {
+      const ImVec2 a(x0 * io.DisplaySize.x, y0 * io.DisplaySize.y), b(x1 * io.DisplaySize.x, y1 * io.DisplaySize.y);
+      list->AddRectFilled(a, b, fill);
+      if (edge >> 24) list->AddRect(a, b, edge);
+    }, [&](float x, float y, const char* words) { say(words, 0.5f, x * io.DisplaySize.x, y * io.DisplaySize.y, size); });
     uint32_t colour = 0;
     if (const std::string clock = metalslugxx::AttackClock(colour); !clock.empty()) say(clock.c_str(), 1, io.DisplaySize.x - 16, io.DisplaySize.y * slugtimer::kPlace, size, colour);
     if (REXCVAR_GET(input_lag)) {
@@ -162,27 +171,27 @@ void ExtrasRead() {
 }
 bool FastForward() {
   if (!REXCVAR_GET(fast_forward) || AttackOn()) return false;
-  if (Down(VK_TAB)) return true;
   for (uint32_t user = 0; user < 2; ++user) {
     rex::input::X_INPUT_STATE s{};
     if (!rex::options::away && Pad(user, s) && (s.gamepad.buttons & 0x80)) return true;
   }
   return false;
 }
+bool Advancing() { return g_advance; }
 void StartAdvance() { g_advance = !AttackOn(); }
 bool AdvanceHolds(bool& one) {
   static bool was = false;
   if (!g_advance) return false;
-  const bool o = Down('O');
+  const bool o = Down(REXCVAR_GET(step_key));
   one = o && !was;
   was = o;
-  if (Down('P')) g_advance = false;
+  if (Down(REXCVAR_GET(pause_key))) g_advance = false;
   return g_advance;
 }
 void StartCountdown(int seconds) { g_until = Now() + int64_t(seconds) * 1000000000; }
 bool CountdownHolds() { return g_until > Now(); }
 std::unique_ptr<rex::ui::ImGuiDialog> MakeOverlay(rex::ui::ImGuiDrawer* drawer) {
-  if (!REXCVAR_GET(fps_counter) && !REXCVAR_GET(input_lag) && !REXCVAR_GET(input_display) && !REXCVAR_GET(speedrun) && !CountdownHolds()) return nullptr;
+  if (!REXCVAR_GET(fps_counter) && !REXCVAR_GET(input_lag) && !REXCVAR_GET(input_display) && !REXCVAR_GET(boss_health) && !REXCVAR_GET(speedrun) && !REXCVAR_GET(boss_rush) && !CountdownHolds()) return nullptr;
   return std::make_unique<Overlay>(drawer);
 }
 }  // namespace metalslugxx

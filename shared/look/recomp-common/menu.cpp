@@ -5,7 +5,7 @@
 #include "menu.h"
 #include "slug_popup.h"
 #include "../../slug_crt.h"
-#include "slug_display.h"
+#include <utility>
 #include "../../slug_names.h"
 #include "menu_buttons.h"
 #include "menu_look.h"
@@ -40,20 +40,31 @@ static bool AreaFixed(const std::string &title) { return title == "Play area" &&
 namespace crt { static void Rows(MenuConfig &config); } // (slug_crt.inc)
 static int CrtLock(const std::string &title) { return slug_crt_on() ? slug::CrtLocked(title) : -1; }
 
-static int LockOf(const MenuFeature &feature) {
-    const int lock = MenuLock ? MenuLock(feature.category, feature.title) : -1;
+} // namespace recomp
+#include "../../slug_layout.inc"
+namespace recomp {
+static int OwnLock(const MenuFeature &feature) {
+    const int lock = MenuLock ? MenuLock(place::Home(feature.category, feature.title), feature.title) : -1;
     if (const int crt = CrtLock(feature.title); crt != -1) return crt;
     return lock == -1 && AreaFixed(feature.title) ? 1 : lock;
 }
+static int LockOf(const MenuFeature &feature) {
+    const int lock = OwnLock(feature);
+    const place::Was *was = place::Of(feature.category, feature.title);
+    return lock >= 0 && was && was->turned ? !lock : lock;
+}
 
-static bool s_usesPad = false;
+static bool s_usesPad = false, s_select = true; // (Select alone closes the menu)
 
-void MenuUsesPad(bool pad) { s_usesPad = pad; }
+void MenuUsesPad(bool pad, bool select) {
+    s_usesPad = pad;
+    s_select = select;
+}
 
 // "Enter or A": the key, or the button
 static std::string ByInput(const std::string &name) {
     if (name == "Esc") {
-        return s_usesPad ? "L3" : name;
+        return !s_usesPad ? name : s_select ? "Select" : "Start+Select";
     }
     const size_t at = name.find(" or ");
     return at == std::string::npos ? name : s_usesPad ? name.substr(at + 4) : name.substr(0, at);
@@ -144,7 +155,7 @@ static bool RowLocked(
     switch (kind) {
     case kRowCommand:
         return index < config.commands.size() &&
-            MenuLock(config.commands[index].category, config.commands[index].title) != -1;
+            MenuLock(place::Home(config.commands[index].category, config.commands[index].title), config.commands[index].title) != -1;
     case kRowSave:
         return MenuLock("", "Save state") == -2;
     case kRowLoad:
@@ -164,6 +175,7 @@ static bool RowLocked(
 }
 void Menu::Configure(MenuConfig config) {
     crt::Rows(config);
+    place::Rows(config);
     m_config = std::move(config);
     s_fourThree = [this, own = m_config.value] {
         for (size_t i = 0; own && i < m_config.features.size(); i++) {
@@ -397,6 +409,42 @@ void Menu::PageRows(const std::string &name, bool tabbed) {
         Row row{kRowResetPage, 0, name};
         row.divider = m_rows.size() > start;
         m_rows.push_back(std::move(row));
+    }
+    if (place::Sorted(name)) {
+        const auto title = [this](const Row &row) -> std::string {
+            return row.kind == kRowCommand ? m_config.commands[row.index].title
+                : row.kind == kRowFeature  ? m_config.features[row.index].title
+                : row.kind == kRowAction   ? m_first[row.index].title
+                                           : row.page;
+        };
+        const auto value = [this](const char *of) {
+            for (size_t i = 0; m_config.value && i < m_config.features.size(); i++) {
+                if (m_config.features[i].title == of && m_config.features[i].category != "Absent") {
+                    return m_config.value(i);
+                }
+            }
+            return -1;
+        };
+        if (name == place::More("System")) {
+            for (const MenuRow &row : place::actions) {
+                m_rows.push_back({kRowAction, m_first.size(), ""});
+                m_first.push_back(row);
+            }
+        }
+        const auto from = m_rows.begin() + static_cast<std::ptrdiff_t>(start);
+        m_rows.erase(std::remove_if(from, m_rows.end(), [&](const Row &row) { return slug::Idle(title(row), value); }),
+            m_rows.end());
+        const auto order = [&](const Row &row) {
+            return row.kind == kRowResetPage ? slug::kSpotCount + 2 : place::Order(title(row));
+        };
+        std::stable_sort(m_rows.begin() + static_cast<std::ptrdiff_t>(start), m_rows.end(),
+            [&](const Row &a, const Row &b) { return order(a) < order(b); });
+        bool line = false;
+        for (size_t i = start; i < m_rows.size(); i++) { // One line, above Advanced and Reset all
+            const bool last = order(m_rows[i]) > slug::kSpotCount;
+            m_rows[i].divider = last && !line && i > start;
+            line = line || last;
+        }
     }
 }
 
@@ -935,7 +983,7 @@ void Menu::Describe(const Row &row, std::string &title, std::string &value, int 
         break;
     }
     case kRowPage: {
-        title = Tr(row.page);
+        title = Tr(place::Name(row.page));
         value = ">";
         valueColor = kValueDim;
         // (what is on the page, and how much of it is on, unless the page is one that does not say)
@@ -953,7 +1001,7 @@ void Menu::Describe(const Row &row, std::string &title, std::string &value, int 
             value = Tr("Off") + std::string("  >");
         }
         rowDescription = page && !page->description.empty() ? Tr(page->description)
-                                                             : i18n::TrFormat("The page of {} choices.", {Tr(row.page)});
+                                                             : i18n::TrFormat("The page of {} choices.", {Tr(place::Name(row.page))});
         break;
     }
     case kRowBack:
@@ -1307,20 +1355,9 @@ void Menu::FillTabbed() {
             }
             const size_t before = m_rows.size();
             PageRows(page, true);
-            if (m_rows.size() > before && headings && page != "Picture" &&
-                page != "Display") { // Display is one list, as in 3, 4 and 5: slug_tabs.h
+            if (m_rows.size() > before && headings) {
                 m_rows[before].heading = page;
             }
-        }
-        const auto displayTitle = [this](const Row &row) -> std::string {
-            return row.kind == kRowCommand ? m_config.commands[row.index].title
-                : row.kind == kRowFeature  ? m_config.features[row.index].title
-                : row.kind == kRowPage     ? row.page
-                : row.kind == kRowResetPage ? "\n"
-                                           : "";
-        };
-        if (std::find(tab.pages.begin(), tab.pages.end(), "Display") != tab.pages.end()) {
-            slug::DisplayOrder(m_rows, displayTitle);
         }
         bool divider = !m_rows.empty();
         auto add = [&](Row row) {
@@ -1454,6 +1491,12 @@ namespace {
 } // namespace
 
 Menu::Chosen Menu::ButtonsTabbed(unsigned pressed) {
+    struct Again { // Which rows are idle can change with a value
+        Menu *menu;
+        ~Again() {
+            if (std::exchange(place::changed, false) && menu->m_open) menu->Fill();
+        }
+    } again{this};
     if (!m_open || !pressed || m_listen >= 0) {
         return {};
     }
@@ -1633,6 +1676,12 @@ enum {
 } // namespace
 
 Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
+    struct Again { // Which rows are idle can change with a value
+        Menu *menu;
+        ~Again() {
+            if (std::exchange(place::changed, false) && menu->m_open) menu->Fill();
+        }
+    } again{this};
     if (!m_open) {
         return {};
     }
@@ -2139,7 +2188,7 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
                                          : i18n::TrFormat("To the {} page (Left does the same).",
                                                           {Tr(InTab(Parent(m_page)) || Parent(m_page).empty()
                                                                   ? m_config.tabs[static_cast<size_t>(Tab())].name
-                                                                  : Parent(m_page))});
+                                                                  : place::Name(Parent(m_page)))});
         }
         chosen = nullptr; // (no choices shown)
     } else if (m_zone == kZoneTabs) {
@@ -2169,9 +2218,9 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
     float y = top + (crt ? 3 * u : 8 * u);
     if (!m_page.empty() && !m_confirm) {
         // (where in the tab: Training > Dummy)
-        std::string path = Tr(m_page);
+        std::string path = Tr(place::Name(m_page));
         for (std::string at = Parent(m_page); !at.empty() && !InTab(at); at = Parent(at)) {
-            path = std::string(Tr(at)) + " > " + path;
+            path = std::string(Tr(place::Name(at))) + " > " + path;
         }
         path = words(std::string(m_tabsShown.empty() ? "" : Tr(m_config.tabs[static_cast<size_t>(Tab())].name)) + " > " + path);
         type.Draw(listX + (crt ? 4 * u : 10 * u), y + (crt ? 0 : 4 * u), look.small, look.dim, type.Fit(path, look.small, listWidth));

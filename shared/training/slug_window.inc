@@ -16,7 +16,9 @@ static const char *t_bind(int tool, int pad, int player) { /* Set up buttons may
 
 static SDL_Scancode t_key(int tool, int player) {
     static const SDL_Scancode usual[SLUG_BINDS] = {
-        SDL_SCANCODE_R, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_BACKSLASH, SDL_SCANCODE_TAB, SDL_SCANCODE_RIGHTBRACKET};
+        SDL_SCANCODE_R, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_BACKSLASH, SDL_SCANCODE_TAB, SDL_SCANCODE_RIGHTBRACKET,
+        SDL_SCANCODE_F5, SDL_SCANCODE_F9, SDL_SCANCODE_F6, SDL_SCANCODE_F7, SDL_SCANCODE_UNKNOWN,
+        SDL_SCANCODE_P, SDL_SCANCODE_O, SDL_SCANCODE_F8, SDL_SCANCODE_F12, SDL_SCANCODE_F2, SDL_SCANCODE_F3};
     const char *n = t_bind(tool, 0, player);
     if (!*n) return player ? SDL_SCANCODE_UNKNOWN : usual[tool];
     return SDL_GetScancodeFromName(n);
@@ -24,7 +26,7 @@ static SDL_Scancode t_key(int tool, int player) {
 
 static int t_pad(SDL_GameController *c, int tool, int player) {
     static const char *const usual[SLUG_BINDS] = {
-        "lefttrigger", "leftshoulder", "rightshoulder", "righttrigger", "rightstick", "", "", "", "", ""};
+        "lefttrigger", "leftshoulder", "rightshoulder", "righttrigger", "rightstick", "", "", "", "", "", "", "", "", "", "", ""};
     const char *n = t_bind(tool, 1, player);
     if (!*n) n = usual[tool];
     const SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(n);
@@ -48,18 +50,34 @@ static int slug_key_bound(SDL_Scancode k) {
     return 0;
 }
 
-/* Save state, Load state, the slot before and after, Quit to launcher: bits 1, 2, 4, 8, 16 as they are pressed. The player's keys and F5, F9,
- * F6 and F7, unless one of those is in the game; and the player's gamepad buttons */
+/* A hotkey (SLUG_BIND_PAUSE on) is this key, and no control of the game or tool has it */
+static int slug_hot(int bind, SDL_Scancode k) {
+    if (k == SDL_SCANCODE_UNKNOWN || (t_key(bind, 0) != k && t_key(bind, 1) != k)) return 0;
+    for (int i = 0; i < NKEYS * 2; i++)
+        if (i % NKEYS != K_SELECT && s_set.keys[i / NKEYS][i % NKEYS] == k) return 0;
+    for (int t = 0; t < 5; t++)
+        if (t_key(t, 0) == k || t_key(t, 1) == k) return 0;
+    return 1;
+}
+static int slug_hot_held(int bind, const Uint8 *k) {
+    for (int p = 0; p < 2; p++) {
+        const SDL_Scancode key = t_key(bind, p);
+        if (key != SDL_SCANCODE_UNKNOWN && k[key] && slug_hot(bind, key)) return 1;
+    }
+    return 0;
+}
+
+/* Save state, Load state, the slot before and after, Quit to launcher: bits 1, 2, 4, 8, 16 as they are pressed. The player's keys
+ * and gamepad buttons */
 static int s_state_starting = 1; /* A key held since before the start arrives as a press: none counts for half a second */
 
 static unsigned slug_state_key(const SDL_Event *e) {
-    static const SDL_Scancode usual[4] = {SDL_SCANCODE_F5, SDL_SCANCODE_F9, SDL_SCANCODE_F6, SDL_SCANCODE_F7};
     unsigned bits = 0;
     if (e->type != SDL_KEYDOWN || e->key.repeat || s_state_starting) return 0;
     const SDL_Scancode k = e->key.keysym.scancode;
     if (k == SDL_SCANCODE_UNKNOWN) return 0; /* A key without a name is not one that was never chosen */
     for (int i = 0; i < 5; i++)
-        if ((i < 4 && usual[i] == k && !key_plays(k)) || t_key(SLUG_BIND_STATES + i, 0) == k || t_key(SLUG_BIND_STATES + i, 1) == k)
+        if (slug_hot(SLUG_BIND_STATES + i, k))
             bits |= 1u << i;
     return bits;
 }
@@ -120,8 +138,8 @@ static uint32_t slug_tools(const ng_input_t *in) {
         }
     }
     /* Frame advance's keys (and fast forward's, while stopped) */
-    if (k[SDL_SCANCODE_P]) bits |= 1u << 15;
-    if (k[SDL_SCANCODE_O]) bits |= 1u << 16;
+    if (slug_hot_held(SLUG_BIND_PAUSE, k)) bits |= 1u << 15;
+    if (slug_hot_held(SLUG_BIND_STEP, k)) bits |= 1u << 16;
     if (k[SDL_SCANCODE_RETURN]) bits |= 1u << 20; /* Score attack's box */
     if (slug_train_stopped() && (k[t_key(3, 0)] || (s_pad[0] && t_pad(s_pad[0], 3, 0)))) bits |= T_FAST;
     return bits;
@@ -151,15 +169,16 @@ static void slug_blit(const uint32_t *px, int w, int h, SDL_Rect dst, int blend)
     SDL_RenderCopy(s_ren, tex, NULL, &dst);
 }
 
-static int s_chord_wait; /* The menu has just closed: not again before Start is let go (Start alone closes it) */
+static int s_chord_wait; /* The menu has just closed: not again before Start and Back are let go */
 
-static int t_chord(void) { /* Start and Back together */
+static int t_chord(void) { /* Start and Back together, or Back alone (slug_buttons_select) */
     static int held;
     int both = 0, start = 0;
-    for (int i = 0; i < 2; i++) start |= s_pad[i] && SDL_GameControllerGetButton(s_pad[i], SDL_CONTROLLER_BUTTON_START);
+    for (int i = 0; i < 2; i++) start |= s_pad[i] && (SDL_GameControllerGetButton(s_pad[i], SDL_CONTROLLER_BUTTON_START) ||
+                                                      SDL_GameControllerGetButton(s_pad[i], SDL_CONTROLLER_BUTTON_BACK));
     if (!start) s_chord_wait = 0;
     for (int i = 0; i < 2; i++)
-        both |= s_pad[i] && SDL_GameControllerGetButton(s_pad[i], SDL_CONTROLLER_BUTTON_START) &&
+        both |= s_pad[i] && (slug_buttons_select(i) || SDL_GameControllerGetButton(s_pad[i], SDL_CONTROLLER_BUTTON_START)) &&
             SDL_GameControllerGetButton(s_pad[i], SDL_CONTROLLER_BUTTON_BACK);
     const int now = both && !held && !s_chord_wait;
     held = both;

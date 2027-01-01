@@ -20,6 +20,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 namespace fs = std::filesystem;
 
@@ -392,6 +394,8 @@ launcher::Description Describe(const std::string &id, const char *config) {
         if (launch.on("fullscreen")) arguments.push_back("--fullscreen");
         return arguments;
     };
+    game.folders = {{"soundtrack", "Soundtrack folder",
+        "This game's own music folder. songs.txt in it lists the game's songs once you've played.", "--soundtrack"}};
     game.saves_folder = true;
     game.display = {{"fullscreen", "Full screen",
         "Borderless, so switching to another window is quick. F11 turns it on or off while you play.", true, nullptr,
@@ -411,6 +415,18 @@ const launcher::Description &launcher::describe() {
     static const Description about = Describe("mslug3", neogecomp::BuiltInGameConfigText());
     return about;
 }
+
+// For Big Picture
+static constexpr std::pair<const char *, const char *> kBlurbs[] = {
+    {"mslug", "Marco and Tarma against General Morden's army, on foot and in the Metal Slug tank. Where it all began."},
+    {"mslug2", "Morden is back, and he isn't alone. Eri and Fio join in, with mummies, aliens and a camel that carries a gun."},
+    {"mslugx", "Metal Slug 2 remixed, with new routes, more weapons and enemies, and less slowdown."},
+    {"mslug3", "Zombies, giant crabs and more than one way through most missions. The last mission is famously long."},
+    {"mslug4", "Nadia and Trevor join Marco and Fio to stop Amadeus, a terrorist group with a dangerous computer virus."},
+    {"mslug5", "The Ptolemaic Army has stolen the Metal Slug's secrets. Slide under enemy fire and drive the walking Slug Gunner."},
+    {"mslug6", "Ralf and Clark join the team. Every soldier has their own strengths, and you carry more than one weapon."},
+    {"mslugxx", "A bigger version of Metal Slug 7. Morden gets help from the future, and you pick from six soldiers."},
+};
 
 const launcher::Collection &launcher::describe_collection() {
     static const Collection about = [] {
@@ -435,6 +451,8 @@ const launcher::Collection &launcher::describe_collection() {
                     Describe(id, game.config), nullptr};
                 // Only the year.
                 entry.released = words.emplace_back(std::string(value("released")).substr(0, 4)).c_str();
+                for (const auto &[game_id, text] : kBlurbs)
+                    if (entry.id == std::string_view(game_id)) entry.blurb = text;
                 collection.games.push_back(std::move(entry));
             }
         collection.bindings = slug::SharedTable();
@@ -458,7 +476,10 @@ const launcher::Collection &launcher::describe_collection() {
         collection.shared_file.add = AddNeogeo;
         collection.bindings_note = "In Metal Slug 6, a practice tool moves to another gamepad button if a move already "
                                    "uses its button.";
-        collection.settle = [](const std::string &id, recomp::Ini &settings) { return slug::NewButtons(id, settings); };
+        collection.settle = [](const std::string &id, recomp::Ini &settings) {
+            const bool moves = slug::NewButtons(id, settings);
+            return slug::HotKeys(settings) || moves;
+        };
         collection.file_name = "ROM set";
         collection.file_log = "rom-check.txt";
         collection.which_game = [](const fs::path &path) -> std::string {

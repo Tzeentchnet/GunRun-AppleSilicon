@@ -60,13 +60,17 @@ enum SettingIndex {
     kDifficulty,
     kLives,
     kVolume,
+    kMusicVolume,
+    kEffectsVolume,
     kMachine,
     kVulcanFix,
     kOperator
 };
 
-// Exit codes the game uses to be started again: with other settings, for Score attack, at the title, or for a Speedrun
-static constexpr DWORD kStartAgain = 77, kStartAttack = 78, kStartTitle = 79, kStartSpeedrun = 80;
+// Exit codes the game uses to be started again: with other settings, for Score attack, at the title, for a Speedrun or for
+// a Boss Rush
+static constexpr DWORD kStartAgain = 77, kStartAttack = 78, kStartTitle = 79, kStartSpeedrun = 80, kStartBossRush = 81;
+static constexpr DWORD kStartLastBoss = kStartBossRush + 7; // (82 on: a Boss Rush against the boss of Mission 1, 2 ... alone)
 
 static const std::vector<recomp::FeatureInfo> &Settings() {
     const unsigned flags = recomp::kFeatureLauncher;
@@ -97,6 +101,10 @@ static const std::vector<recomp::FeatureInfo> &Settings() {
             {"lives", "Game", "Lives", "How many lives you get per credit. The machines were set to 3.", flags,
                 {"3 (normal)", "1", "2", "4", "5", "6", "7", "8", "9"}},
             {"volume", "Game", "Volume", "How loud the game is.", flags,
+                {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "Muted"}},
+            {"music_volume", "Game", "Music volume", "How loud the music is.", flags,
+                {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "Muted"}},
+            {"effects_volume", "Game", "Effects volume", "How loud the sound effects and voices are.", flags,
                 {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "Muted"}},
             // "system_mode" is also named as in 3, 4 and 5.
             {"system_mode", "Game", "Machine",
@@ -133,10 +141,13 @@ static const std::vector<recomp::FeatureInfo> &Settings() {
 #ifdef __APPLE__
             "HDR doesn't work on a Mac yet. The picture stays the normal one.",
 #else
-            "Brighter highlights on an HDR screen, like the Steam Deck OLED's. On any other screen the picture stays "
-            "as it is. Set the brightness in the game's own menu, under Display.",
+            "Brighter highlights on an HDR screen, like the Steam Deck OLED's. Subtle lifts only the brightest parts, "
+            "Strong the whole bright half. On any other screen the picture stays as it is. Set the peak brightness in "
+            "the game's own menu, under Display, Advanced.",
 #endif
-            flags, {"Off", "On"}});
+            flags, {"Off", "Subtle", "Strong"}});
+        all.back().ids = {"off", "subtle", "strong"};
+        all.back().numbered = {"off", "strong", "subtle"}; // (1 was On)
         // New settings go here at the end: the ones above are read by their place in the list.
         all.push_back(neogecomp::SlugShaderFeature("Game", flags));
         all.push_back(neogecomp::SlugShaderDriver("Game", flags));
@@ -148,7 +159,10 @@ static const std::vector<recomp::FeatureInfo> &Settings() {
         }
 #define X(key, tab, title, words, ...) all.push_back({#key, tab, title, words, flags, {__VA_ARGS__}});
         SLUG_FLASH(X)
+        SLUG_MUSIC(X)
 #undef X
+        if (game == "mslug4" || game == "mslug5") // D is their own button for it
+            all.erase(std::remove_if(all.begin(), all.end(), [](const recomp::FeatureInfo &one) { return one.name == "slug_attack"; }), all.end());
         return all;
     }();
     return list;
@@ -411,8 +425,9 @@ int main(int argc, char **argv) {
     fs::path rom, folder;
     bool turbo = false, full = false;
     std::string console_rom;
-    // load: the number of a save slot. start: "attack" (Score attack), "speedrun", or the number of a mission. from: where in that
-    // mission, 0 its beginning.
+    // load: the number of a save slot. start: "attack" (Score attack), "speedrun", "bossrush" (bossrush3: Mission 3's boss alone),
+    // or the number of a mission.
+    // from: where in that mission, 0 its beginning.
     std::wstring load, start, from;
     std::vector<std::wstring> rest;
     for (int i = 1; i < arg_count; i++) {
@@ -423,6 +438,8 @@ int main(int argc, char **argv) {
             folder = args[++i];
         else if (option == L"--version" && i + 1 < arg_count)
             turbo = std::wstring(args[++i]) == L"turbo";
+        else if (option == L"--soundtrack" && i + 1 < arg_count)
+            SetEnvironmentVariableW(L"SLUG_SOUNDTRACK", args[++i]);
         else if (option == L"--fullscreen")
             full = true;
         else if (option == L"--load" && i + 1 < arg_count)
@@ -504,6 +521,7 @@ int main(int argc, char **argv) {
             }
             if (SlugOldChoices(ini)) added = true;
             if (slug::NewButtons(id, ini)) added = true;
+            if (slug::HotKeys(ini)) added = true;
             static const char *const second[][2] = {{"up", "W"}, {"down", "S"}, {"left", "A"}, {"right", "D"},
                 {"b1", "G"}, {"b2", "H"}, {"b3", "J"}, {"b4", "K"}, {"start", "2"}, {"coin", "6"}};
             for (const auto &key : second) fill_in("keyboard2", key[0], key[1]);
@@ -575,7 +593,7 @@ int main(int argc, char **argv) {
                        values[kDifficulty] == 0 && values[kLives] == 0 && operator_setting(SLUG_OP_play_time) == 0;
         // Scores only count with the usual difficulty, lives and time limit (shared/training/slug_attack.h).
         SetEnvironmentVariableA("SLUG_ATTACK_BOARD", normal_rules ? nullptr : attack ? "run" : "other");
-        // A Speedrun has the player's own, and its box says so
+        // A Speedrun or Boss Rush has the player's own, and its box says so
         SetEnvironmentVariableA("SLUG_RUN_LEVEL", std::to_string(levels[values[kDifficulty]]).c_str());
         SetEnvironmentVariableA("SLUG_RUN_LIVES", std::to_string(lives[values[kLives]]).c_str());
         // Free play, difficulty, lives, continue, time limit, and whether Show level differs from what the game does by
@@ -692,7 +710,7 @@ int main(int argc, char **argv) {
             static const char *const names[][2] = {{"up", "up"}, {"down", "down"}, {"left", "left"}, {"right", "right"},
                 {"b1", "a"}, {"b2", "b"}, {"b3", "c"}, {"b4", "d"}, {"start", "start"}, {"coin", "select"}};
             static const char *const pads[] = {
-                "dpup", "dpdown", "dpleft", "dpright", "x", "a", "b", "y", "start", "back"};
+                "dpup", "dpdown", "dpleft", "dpright", "x", "a", "b", "y", "start", "none"};
             std::vector<std::string> lines;
             {
                 std::ifstream file(folder / "player.ini");
@@ -771,7 +789,7 @@ int main(int argc, char **argv) {
         GetExitCodeProcess(process.hProcess, &code);
         CloseHandle(process.hProcess);
         CloseHandle(process.hThread);
-        if (code < kStartAgain || code > kStartSpeedrun) return static_cast<int>(code);
+        if (code < kStartAgain || code > kStartLastBoss) return static_cast<int>(code);
         // A mission chosen in the launcher is only for the first start.
         start.clear();
         // Go on where the player was (slot 0). A save from the other play area or machine doesn't work here. In that
@@ -795,5 +813,6 @@ int main(int argc, char **argv) {
         if (code != kStartAgain) load = L"";
         if (code == kStartAttack) start = L"attack";
         if (code == kStartSpeedrun) start = L"speedrun";
+        if (code >= kStartBossRush) start = L"bossrush" + (code > kStartBossRush ? std::to_wstring(code - kStartBossRush) : L"");
     }
 }

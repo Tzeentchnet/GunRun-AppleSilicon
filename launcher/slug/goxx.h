@@ -21,10 +21,11 @@ inline const std::vector<Same> &Table() {
         {"play_time", "play_time", {0, 1, 2, 3}}, {"continues", "no_continue", {0, 1}},
         {"xx_language", "user_language", {0, 1, 2, 3, 4, 5, 6, 7}}, {"boot", "skip_logos", {0, 1}},
         {"shape", "widescreen", {0, 1, 2}}, {"area", "play_area", {0, 1}}, {"picture", "present_letterbox", {0, 1}},
-        {"integer_scale", "present_integer_lines", {0, 1}}, {"input_lag", "input_lag", {0, 1}}, {"hdr", "hdr", {0, 1}},
+        {"integer_scale", "present_integer_lines", {0, 1}}, {"input_lag", "input_lag", {0, 1}}, {"hdr", "hdr", {0, 1, 2}},
         {"vsync", "screen_vsync", {0, 1}}, {"fps60", "fps60", {0, 1}}, {"volume", "audio_volume", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
-        {"screen_flashes", "screen_flashes", {0, 1}},
-        {"sound_filter", "audio_filter_hz", {0, 1, 2}}, {"mute_unfocused", "audio_mute_unfocused", {0, 1}},
+        {"music_volume", "music_volume", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}}, {"effects_volume", "effects_volume", {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10}},
+        {"screen_flashes", "screen_flashes", {0, 1}}, {"boss_health", "boss_health", {0, 1}},
+        {"sound_filter", "audio_filter_hz", {0, 1, 2}}, {"custom_soundtrack", "custom_soundtrack", {0, 1, 2}}, {"mute_unfocused", "audio_mute_unfocused", {0, 1}},
         {"rapid_fire", "rapid_fire", {0, 1}}, {"xx_frontal", "frontal_attack", {0, 1}}, {"xx_rumble", "input_rumble", {0, 1}},
         {"pause_unfocused", "pause_unfocused", {1, 0}}, {"esc_quits", "esc_quits", {0, 1}}};
     return t;
@@ -63,17 +64,19 @@ inline std::vector<fs::path> Logs(const fs::path &engine, const fs::path &player
 }
 
 // After a crash: the end of the newest one, into the log that the launcher keeps and shows
-inline void ShowLog(const fs::path &engine, const fs::path &player) {
+// Returns whether it says that no graphics card here can do Direct3D 12.
+inline bool ShowLog(const fs::path &engine, const fs::path &player) {
     const auto logs = Logs(engine, player);
     std::ifstream file;
     if (!logs.empty()) file.open(logs[0], std::ios::binary);
-    if (!file) return;
+    if (!file) return false;
     file.seekg(0, std::ios::end);
     const auto size = static_cast<long long>(file.tellg());
     file.seekg(std::max(0ll, size - 200000));
     const std::string text((std::istreambuf_iterator<char>(file)), {});
     std::fwrite(text.data(), 1, text.size(), stdout);
     std::fflush(stdout);
+    return text.find("Failed to get an adapter supporting Direct3D 12") != std::string::npos;
 }
 
 // others: the settings of 1 to 5. Those that are the same in XX are taken from there.
@@ -96,7 +99,7 @@ inline std::vector<recomp::FeatureInfo> Settings(const std::vector<recomp::Featu
         if (setting.name == "shader") all.push_back(setting);
     for (recomp::FeatureInfo &setting : all) {
         if (setting.name == "shape")
-            setting.description = "The shape of the picture. 4:3 is the original picture with the game's own border.";
+            setting.description = "The shape of the picture. 4:3 is the original picture.";
         if (setting.name == "area")
             setting.description =
                 "Full width lets you walk and shoot across the whole wide picture. "
@@ -110,6 +113,9 @@ inline std::vector<recomp::FeatureInfo> Settings(const std::vector<recomp::Featu
         if (setting.name == "screen_flashes") setting.description = RowOf("screen_flashes")->shown.words;
         if (setting.name == "sound_filter") setting.description = RowOf("audio_filter_hz")->shown.words;
     }
+    // The game knows nothing of these: they are for the start (../../shared/slug_crt.h).
+    for (const recomp::FeatureInfo &setting : others)
+        if (setting.name.rfind("crt_", 0) == 0) all.push_back(setting);
     all.insert(all.end(), Training().begin(), Training().end());
     return all;
 }
@@ -122,9 +128,10 @@ inline int At(const recomp::Ini &ini, const std::vector<recomp::FeatureInfo> &se
 
 // Writes the launcher's settings into the game's options.
 inline void Give(
-    const recomp::Ini &ini, const std::vector<recomp::FeatureInfo> &settings, metalslugxx::Options &options) {
+    const recomp::Ini &ini, const std::vector<recomp::FeatureInfo> &settings, metalslugxx::Options &options, bool on_crt) {
     for (const Same &same : Table()) {
-        const int choice = At(ini, settings, same.ours);
+        const int crt = on_crt ? slug::CrtLocked(same.ours, true) : -1;
+        const int choice = crt >= 0 ? crt : At(ini, settings, same.ours);
         xxlaunch::Choose(
             options, *RowOf(same.its), choice >= 0 && choice < static_cast<int>(same.to.size()) ? same.to[choice] : 0);
     }
@@ -136,8 +143,9 @@ inline void Give(
 
 // Writes the settings that were changed in the game back into settings.ini.
 inline void Take(
-    recomp::Ini &ini, const std::vector<recomp::FeatureInfo> &settings, const metalslugxx::Options &options) {
+    recomp::Ini &ini, const std::vector<recomp::FeatureInfo> &settings, const metalslugxx::Options &options, bool on_crt) {
     for (const Same &same : Table()) {
+        if (on_crt && slug::CrtLocked(same.ours, true) != -1) continue; // (the player's own choice stays)
         const int its = xxlaunch::Chosen(options, *RowOf(same.its)), now = At(ini, settings, same.ours);
         if ((now >= 0 && now < static_cast<int>(same.to.size()) ? same.to[now] : 0) == its) continue;
         for (size_t choice = 0; choice < same.to.size(); choice++)
@@ -270,6 +278,21 @@ inline void GiveKeys(const recomp::Ini &ini, const fs::path &file) {
     game_ini.save();
 }
 
+// The Windows code of a key, from the name SDL uses (0: none, or one without a code here)
+inline int KeyCode(const std::string &sdl) {
+    static const std::map<std::string, int> other = {{"Return", 13}, {"Space", 32}, {"Tab", 9}, {"Backspace", 8}, {"Delete", 46},
+        {"Insert", 45}, {"Home", 36}, {"End", 35}, {"PageUp", 33}, {"PageDown", 34}, {"Up", 38}, {"Down", 40}, {"Left", 37},
+        {"Right", 39}, {"Left Shift", 160}, {"Right Shift", 161}, {"Left Ctrl", 162}, {"Right Ctrl", 163}, {"Left Alt", 164},
+        {"Right Alt", 165}, {"Pause", 19}, {"ScrollLock", 145}, {"-", 189}, {"=", 187}, {",", 188}, {".", 190}, {"/", 191},
+        {";", 186}, {"'", 222}, {"[", 219}, {"]", 221}, {"\\", 220}, {"`", 192}, {"Keypad +", 107}, {"Keypad -", 109},
+        {"Keypad *", 106}, {"Keypad /", 111}, {"Keypad .", 110}};
+    if (sdl.size() == 1 && isalnum(static_cast<unsigned char>(sdl[0]))) return toupper(static_cast<unsigned char>(sdl[0]));
+    if (sdl.size() == 8 && sdl.rfind("Keypad ", 0) == 0 && isdigit(static_cast<unsigned char>(sdl[7]))) return 96 + sdl[7] - '0';
+    if (sdl.size() >= 2 && sdl.size() <= 3 && sdl[0] == 'F' && isdigit(static_cast<unsigned char>(sdl[1]))) return 111 + std::stoi(sdl.substr(1));
+    const auto at = other.find(sdl);
+    return at == other.end() ? 0 : at->second;
+}
+
 inline int Run(const std::string &id, const fs::path &engine, const fs::path &rom, const fs::path &folder, bool &full,
     std::wstring start, const std::wstring &from, const std::vector<std::wstring> &rest, const std::vector<recomp::FeatureInfo> &settings) {
     const fs::path program = ProgramOf(engine, "metalslugxx");
@@ -313,17 +336,28 @@ inline int Run(const std::string &id, const fs::path &engine, const fs::path &ro
         ((fs::absolute(folder).parent_path().filename() == L"user" ? fs::absolute(folder).parent_path() : folder) /
             "Recordings")
             .c_str());
-    SetEnvironmentVariableW(L"SLUG_WINDOW", (fs::absolute(folder) / "window.txt").c_str());
+    // On a CRT: the game's own picture for a 4:3 television, 640 x 480
+    CrtLink crt(engine, Shared(folder));
+    const fs::path crt_choices = fs::absolute(folder) / "crt-choices.txt";
     // Once for each start. The game can ask to be started again (Reset game, Score attack).
     for (;;) {
         recomp::Ini ini(folder / "settings.ini");
         ini.load();
         SetEnvironmentVariableA("SLUG_WINDOW_SHAPE", ini.get("features", "shape").c_str());
-        if (slug::NewButtons(id, ini)) ini.save();
+        const bool moved = slug::NewButtons(id, ini);
+        if (slug::HotKeys(ini) || moved) ini.save();
         metalslugxx::Options options = metalslugxx::ReadOptionsFile(folders.OptionsTxt());
-        Give(ini, settings, options);
+        CrtLink::Wish wish = CrtWish(recomp::FeatureValues(ini, settings), settings);
+        wish.width = 640;
+        wish.height = 480;
+        wish.rate = 60;
+        const bool on_crt = crt.On(wish);
+        fs::remove(crt_choices, error);
+        crt.Environment(crt_choices);
+        SetEnvironmentVariableW(L"SLUG_WINDOW", on_crt ? nullptr : (fs::absolute(folder) / "window.txt").c_str());
+        Give(ini, settings, options, on_crt);
         GivePads(ini, options);
-        xxlaunch::Choose(options, *RowOf("fullscreen"), full);
+        xxlaunch::Choose(options, *RowOf("fullscreen"), full || on_crt);
         if (!metalslugxx::WriteOptionsFile(folders.OptionsTxt(), options))
             return Fail(id, "Couldn't write the game's settings to " + folders.player.u8string());
         GiveKeys(ini, folders.player / "metalslugxx.ini");
@@ -331,8 +365,19 @@ inline int Run(const std::string &id, const fs::path &engine, const fs::path &ro
         const auto logs = Logs(engine, folders.player);
         for (size_t i = 9; i < logs.size(); i++) fs::remove(logs[i], error);
         std::vector<std::wstring> arguments = {L"--game_data_root=" + folders.game.wstring()};
+        static const char *const hot[][3] = {{"pause", "P", "pause_key"}, {"step", "O", "step_key"},
+            {"fast_forward", "Tab", "fast_forward_key"}, {"screenshot", "F12", "screenshot_key"}};
+        for (const auto &one : hot) {
+            const std::string key = ini.get("keyboard1", one[0]);
+            const std::string name = one[2];
+            arguments.push_back(L"--" + std::wstring(name.begin(), name.end()) + L"=" + std::to_wstring(KeyCode(key.empty() ? one[1] : key)));
+        }
         if (start == L"attack") arguments.push_back(L"--score_attack=true");
         else if (start == L"speedrun") arguments.push_back(L"--speedrun=true");
+        else if (start.rfind(L"bossrush", 0) == 0) {
+            arguments.push_back(L"--boss_rush=true");
+            if (start.size() > 8) arguments.push_back(L"--boss_rush_mission=" + start.substr(8));
+        }
         // Start at the character select, at the mission chosen in the game's menu.
         else if (start == L"begin")
             arguments.push_back(L"--to_select=true");
@@ -342,15 +387,28 @@ inline int Run(const std::string &id, const fs::path &engine, const fs::path &ro
             arguments.push_back(L"--start_area=" + (from.empty() ? L"0" : from));
             arguments.push_back(L"--to_select=true");
         }
+        // 4:3: the picture the game has for a 4:3 television, menus too
+        const bool four_three = on_crt || ini.get("features", "shape") == "2";
+        if (four_three) {
+            arguments.push_back(L"--video_mode_width=640");
+            arguments.push_back(L"--video_mode_height=480");
+        }
+        if (four_three && !on_crt) arguments.push_back(L"--resolution_scale=2");  // (sharp menus)
+        bool sized = on_crt;
         // The window's last size, if it was for the same shape of the picture. The game writes it (src/ui/window.cpp).
-        if (std::ifstream file(folder / "window.txt"); file) {
+        if (std::ifstream file(folder / "window.txt"); file && !on_crt) {
             int w = 0, h = 0;
             std::string shape;
             if (file >> w >> h >> shape && shape == (ini.get("features", "shape").empty() ? "0" : ini.get("features", "shape")) &&
                 w >= 160 && h >= 120 && w <= 8192 && h <= 8192) {
                 arguments.push_back(L"--window_width=" + std::to_wstring(w));
                 arguments.push_back(L"--window_height=" + std::to_wstring(h));
+                sized = true;
             }
+        }
+        if (four_three && !sized) {
+            arguments.push_back(L"--window_width=960");
+            arguments.push_back(L"--window_height=720");
         }
         // The Muted switch of the launcher is only for this start.
         for (const std::wstring &given : rest) arguments.push_back(given == L"--mute" ? L"--audio_volume=0" : given);
@@ -392,18 +450,27 @@ inline int Run(const std::string &id, const fs::path &engine, const fs::path &ro
         metalslugxx::Options chosen = metalslugxx::ReadOptionsFile(folders.OptionsTxt());
         if (std::find(rest.begin(), rest.end(), L"--mute") != rest.end() && chosen["audio_volume"] == "0")
             chosen["audio_volume"] = options["audio_volume"].empty() ? "100" : options["audio_volume"];
-        Take(after, settings, chosen);
+        Take(after, settings, chosen, on_crt);
         TakePads(after, options, chosen);
         after.save();
-        full = xxlaunch::Chosen(chosen, *RowOf("fullscreen")) == 1;
+        TakeChoices(crt_choices, folder / "settings.ini", settings, [](int) {});
+        crt.Ended();
+        if (!on_crt) full = xxlaunch::Chosen(chosen, *RowOf("fullscreen")) == 1;
         std::string word;
         if (std::ifstream file(flag); file) file >> word;
         if (!fs::remove(flag, error)) {
-            if (code) ShowLog(engine, folders.player);
+            if (code && ShowLog(engine, folders.player))
+                return Fail("Metal Slug XX",
+                    "Metal Slug XX needs a graphics card with DirectX 12, and Windows didn't find one. If yours "
+                    "has it, update its driver. The other games don't need it.");
             return static_cast<int>(code);
         }
         // A mission chosen in the launcher is only for the first start.
-        start = word == "attack" ? L"attack" : word == "speedrun" ? L"speedrun" : word == "begin" ? L"begin" : L"";
+        start = word == "attack" ? L"attack"
+            : word == "speedrun" ? L"speedrun"
+            : word.rfind("bossrush", 0) == 0 ? std::wstring(word.begin(), word.end())
+            : word == "begin"    ? L"begin"
+                                 : L"";
     }
 }
 } // namespace double_x

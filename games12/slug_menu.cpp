@@ -22,7 +22,7 @@ extern int (*MenuLock)(const std::string &page, const std::string &title); // me
 }
 
 namespace recomp {
-void MenuUsesPad(bool pad);
+void MenuUsesPad(bool pad, bool select);
 }
 
 namespace {
@@ -109,6 +109,8 @@ void Configure() {
         move("Show credits", i + 1);
         break;
     }
+    move("Music volume", SO_VOLUME + 1);
+    move("Effects volume", SO_VOLUME + 2);
     using recomp::MenuRow;
     // From slug_buttons.h, with the words of 3, 4 and 5.
     // These are commands, as there. A page's commands come before its options.
@@ -279,7 +281,7 @@ void slug_menu_note(const char *text) { menu.Note(text); }
 
 void slug_menu_saved(void) { menu.ForgetSlots(); }
 
-void slug_menu_pad(int pad) { recomp::MenuUsesPad(pad != 0); }
+void slug_menu_pad(int pad) { recomp::MenuUsesPad(pad != 0, slug_buttons_select(0) != 0); }
 
 void slug_menu_draw(uint32_t *pixels, int width, int height) {
     if (slug_buttons_open()) return slug_buttons_draw(pixels, width, height);

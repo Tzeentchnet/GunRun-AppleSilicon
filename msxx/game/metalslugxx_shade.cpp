@@ -1,3 +1,4 @@
+#include "slug_crt.h"
 #include "metalslugxx_shade.h"
 
 #include <cstdlib>
@@ -89,6 +90,7 @@ std::string g_settings;
 
 void Follow(bool again) {
   g_wanted = g_list.Wanted();
+  if (slug_crt_on()) g_wanted = {};  // (no shader on a CRT)
   if (g_wanted) g_list.LoadInto(g_shading, again);
   else g_shading.LoadList({});
 }
@@ -96,6 +98,7 @@ void Follow(bool again) {
 
 // The rule of all the games: a border only with 4:3, or where a wide picture leaves over a fiftieth of the window free at each side, and Picture size on Normal (Stretch to fill leaves it nothing), otherwise plain black (the game's own: msxx_black_border)
 bool BorderOff() {
+  if (slug_crt_on()) return true;
   rex::ui::PicturePlace at;
   return rex::cvar::GetFlagByName("present_integer_lines") != "0" ||
          (msxx_shape() != 2 && !(rex::ui::ShownPlace(at) && int(at.x) * 50 > int(at.window_width)));
@@ -156,9 +159,10 @@ void ShadeStep() {
     g_border.Frame(x, float(at.y), w, float(at.height), at.window_width, at.window_height, false);
     return g_border.pixels;
   };
-  std::vector<uint32_t> scene = shape == 2 ? layer(at.x + at.width / 8.0f, at.width * 0.75f) : std::vector<uint32_t>();
+  const bool beside = shape == 2 && at.width * 5 > at.height * 7;  // (the 640x480 picture is 4:3 as a whole)
+  std::vector<uint32_t> scene = beside ? layer(at.x + at.width / 8.0f, at.width * 0.75f) : std::vector<uint32_t>();
   std::vector<uint32_t> other = layer(float(at.x), float(at.width));
-  if (shape != 2) scene = other;
+  if (!beside) scene = other;
   REXLOG_INFO("border: {} in {}x{}, the picture {}x{} at {},{}", scene.empty() ? "none" : "drawn", at.window_width, at.window_height, at.width, at.height, at.x, at.y);
   rex::ui::SetWindowLayers(std::move(scene), std::move(other), at.window_width, at.window_height);
 }

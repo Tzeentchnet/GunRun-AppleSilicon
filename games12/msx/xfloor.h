@@ -65,6 +65,8 @@ static struct {
 } x_change[4096];
 
 static int x_changes, x_wide;
+extern int foe_pad; // What leaves the picture, see foe.h
+extern uint8_t *foe_rom;
 static uint8_t *x_live_rom;
 
 // `own` is the program as it was. What went into unused space stays (the shots' stub, the copies of the lists). Only
@@ -95,6 +97,7 @@ static int x_playing(const uint8_t *ram) {
     int play = x_live_rom && ram[0xfdaf] == 2;
     if (x_live_rom && play != x_wide) {
         x_wide = play;
+        foe_pad = play ? x_margin : 0;
         for (int i = 0; i < x_changes; i++) x_live_rom[x_change[i].at] = play ? x_change[i].wide : x_change[i].own;
         if (getenv("SLUG_DEMO_LOG")) fprintf(stderr, "[demo] play %d, %d bytes\n", play, x_changes);
     }
@@ -104,8 +107,8 @@ static int x_playing(const uint8_t *ram) {
 static void x_bounds_init(uint8_t *rom, size_t size, int width) {
     uint32_t sum = 2166136261u;
     const char *ext = getenv("MSLUG_EXTENDED"), *raw = getenv("MSLUG_RAW");
-    x_margin = 0;
-    x_rom = rom;
+    x_margin = foe_pad = 0;
+    x_rom = foe_rom = rom;
     x_live_rom = 0;
     if (!(ext && !strcmp(ext, "1") && !(raw && !strcmp(raw, "1")) && (width == 400 || width == 360) &&
             size == 0x500000))

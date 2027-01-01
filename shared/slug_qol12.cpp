@@ -4,10 +4,12 @@
 #include "slug_qol12.h"
 #include "slug_crt.h"
 #include "slug_env.h"
+#include "slug_parts.h"
 #include "slug_capture12.h"
 #include "slug_qol_menu.h"
 #include "slug_qol.h"
 #include "slug_qol_watch.h"
+#include "slug_boss_neo.h"
 #include "slug_timer_neo.h"
 #include "training/slug_attack.h"
 #include "slug_sound.h"
@@ -28,6 +30,7 @@ extern "C" const char *ng_slot_file(void);
 extern "C" int slug_train_option_get(const char *name);
 extern "C" int slug_train_replaying(void);
 extern "C" void slug_attack_rapid(void); /* A run notes that it was on */
+extern "C" int slug_debug_opened(void);  /* The makers' menu was open: what follows may be broken */
 extern "C" int slug_attack_on(void);     /* Score attack: no autosave in a run */
 
 extern "C" int lag_on(void); /* slug_lag12.cpp's */
@@ -74,6 +77,13 @@ struct Options {
         SLUG_QOL(X)
         SLUG_FLASH(X)
 #undef X
+#define X(key, tab, title, words, ...) list.push_back({#key, tab, title, words, 0, {__VA_ARGS__}});
+        SLUG_MUSIC(X)
+#undef X
+#define X(key, tab, title, words, ...)                                                                                 \
+    list.push_back({#key, tab, title, words " Changes right away.", 0, {__VA_ARGS__}});
+        SLUG_VOLUMES(X)
+#undef X
         const auto *own = SLUG_ENV("SLUG_FEATURES"), *player = SLUG_ENV("SLUG_SETTINGS");
         path = own && *own      ? std::filesystem::path(own)
             : player && *player ? std::filesystem::absolute(player).parent_path() / "settings.ini"
@@ -89,11 +99,18 @@ struct Options {
         }
         if (values[SLUG_QOL_fps60] && lag_on()) values[SLUG_QOL_fps60] = 0; // Both on in the file: slug_either.h
         if (slug_fps60) slug_fps60(values[SLUG_QOL_fps60] && !slug_crt_on());
+        Volumes();
+    }
+
+    void Volumes() const {
+        slug::SoundParts::Music() = 100 - 10 * values[SLUG_QOL_music_volume];
+        slug::SoundParts::Effects() = 100 - 10 * values[SLUG_QOL_effects_volume];
     }
 
     void Set(size_t at, int value) {
         if (at == SLUG_QOL_fps60 && value) lag_options_off();
         values[at] = value;
+        Volumes();
         if (at == SLUG_QOL_fps60 && slug_fps60) slug_fps60(value && !slug_crt_on());
         if (!path.empty()) {
             recomp::Ini ini(path);
@@ -189,7 +206,7 @@ bool Autosaves() { /* Only a game the launcher started: its saves have a folder 
     if (cap12_plays()) {
         return false; /* A run being played is not the player's own game */
     }
-    if (slug_attack_on()) {
+    if (slug_attack_on() || slug_debug_opened()) {
         return false;
     }
 #ifdef SLUG_TEST
@@ -235,6 +252,7 @@ void Autosave(const uint32_t *fb, int mission) {
 }
 
 slugqol::RapidFire rapid;
+slugqol::AttackButton attackButton;
 slugqol::MissionBegins begins;
 slugqol::Moments moments;
 slugqol::Rumble rumble;
@@ -278,7 +296,7 @@ extern "C" void __wrap_audio_command(uint8_t command) {
 }
 #endif
 extern "C" {
-int slug_rapid_on(void) { return Value(SLUG_QOL_rapid_fire); } /* slug_lag12.cpp's */
+int slug_rapid_on(void) { return Value(SLUG_QOL_rapid_fire) || Value(SLUG_QOL_slug_attack); } /* slug_lag12.cpp's: the buttons are changed on the way in */
 
 void qol_input(ng_input_t *in) {
     if (rumble.On()) {
@@ -288,23 +306,52 @@ void qol_input(ng_input_t *in) {
             rumble.Tick(Now(), Tell);
         }
     }
+    const uint8_t *ram = bus_wram();
+    if (Value(SLUG_QOL_slug_attack) && !Watched() && slug_train_option_get("debug_destroy") <= 0) {
+        const bool mission = slugqol::Mission(Game(), ram) != 0;
+        in->p1 = static_cast<uint8_t>(attackButton.Step(0, in->p1, NG_A, NG_B, NG_D, mission && slugqol::Riding(Game(), ram, 0),
+            static_cast<uint64_t>(frames)));
+        in->p2 = static_cast<uint8_t>(attackButton.Step(1, in->p2, NG_A, NG_B, NG_D, mission && slugqol::Riding(Game(), ram, 1),
+            static_cast<uint64_t>(frames)));
+    } else {
+        attackButton = {};
+    }
     if (!Value(SLUG_QOL_rapid_fire)) {
         return;
     }
     slug_attack_rapid();
-    const uint8_t *ram = bus_wram();
     const bool fix = slug_train_option_get("vulcan_fix") != 0;
     in->p1 = static_cast<uint8_t>(
-        rapid.Step(0, in->p1, NG_A, slugqol::Repeats(Game(), ram, 0, fix), static_cast<uint64_t>(frames)));
+        rapid.Step(0, in->p1, NG_A, !attackButton.sides[0].attacks && slugqol::Repeats(Game(), ram, 0, fix), static_cast<uint64_t>(frames)));
     in->p2 = static_cast<uint8_t>(
-        rapid.Step(1, in->p2, NG_A, slugqol::Repeats(Game(), ram, 1, fix), static_cast<uint64_t>(frames)));
+        rapid.Step(1, in->p2, NG_A, !attackButton.sides[1].attacks && slugqol::Repeats(Game(), ram, 1, fix), static_cast<uint64_t>(frames)));
 }
 
 extern "C" uint64_t slug_run_frame; /* The board's frames */
 
-/* A frame of a Speedrun (or the same one once more: it has the same number) */
+/* Boss health bar: slug_shade.cpp draws it. (A frame may be run once more, with the same number: from the same then) */
+static slugboss::Fight fight, fightBefore;
+static uint64_t fightFrame = ~0ull;
+static slugboss::Look bossNow;
+const slugboss::Look &SlugBoss() { return bossNow; }
+static void Boss(void) {
+    if (Value(SLUG_QOL_boss_health) || slugattack::Rush()) {
+        if (slug_run_frame == fightFrame)
+            fight = fightBefore;
+        else
+            fightBefore = fight, fightFrame = slug_run_frame;
+        bossNow = fight.Step(Game(), bus_wram());
+    } else if (bossNow.fight) {
+        fight.Lost(), bossNow = {};
+    }
+}
+
+/* A frame of a Speedrun or Boss Rush (or the same one once more) */
 static void Timed(void) {
-    if (slugattack::Timed()) slugattack::Time(slug_run_frame, slugtimer::LookAt(Game(), bus_wram()), slugtimer::kNeoRate);
+    if (!slugattack::Timed()) return;
+    const slugtimer::Look look = slugtimer::LookAt(Game(), bus_wram());
+    slugattack::Time(slug_run_frame, look, slugtimer::kNeoRate);
+    slugattack::Fights(slug_run_frame, look, bossNow, fight.Mission(), Game().missions, slugtimer::kNeoRate);
 }
 
 static slugqol::Moments momentsBefore; /* As before the frame: it may be run again, slug_lag12.cpp's Early frame */
@@ -329,6 +376,7 @@ void qol_after(const uint32_t *fb) {
 #ifdef SLUG_TEST
     Ram(frames);
 #endif
+    Boss();
     Timed();
     const int before = begins.frames, mission = begins.Step(Game(), ram);
     if (begins.frames == 10 && before == 9 && Autosaves()) {
@@ -373,6 +421,7 @@ void qol_after(const uint32_t *fb) {
 }
 
 void qol_amend(void) { /* The frame just run was run again with later controls */
+    Boss();
     Timed();
     if (!Value(SLUG_QOL_rumble)) return;
     moments = momentsBefore;
@@ -383,6 +432,8 @@ void qol_amend(void) { /* The frame just run was run again with later controls *
 }
 
 void qol_lost(void) {
+    fight.Lost();
+    bossNow = {};
     begins.Lost();
     moments.Lost();
     rumble.Stop(Tell);
@@ -397,6 +448,8 @@ int qol_esc_quits(void) { return SlugEscQuits() || Value(SLUG_QOL_esc_quits) == 
 int qol_vsync(void) { return Value(SLUG_QOL_vsync) == 1; }
 
 int qol_calm(void) { return Value(SLUG_QOL_screen_flashes) == 1; }
+
+int qol_music(void) { return Value(SLUG_QOL_custom_soundtrack); }
 
 int qol_no_credits(void) { return Value(SLUG_QOL_show_credits) == 1; }
 
@@ -414,6 +467,11 @@ void qol_sound(int16_t *samples, size_t frames, unsigned rate) {
     static slug::SoundFilter filter;
     filter.Apply(samples, frames * 2, Value(SLUG_QOL_sound_filter), rate, 2);
 }
+}
+
+std::filesystem::path qol_music_folder() {
+    const std::filesystem::path &settings = Mine().path;
+    return settings.empty() ? std::filesystem::path() : settings.parent_path() / "soundtrack";
 }
 
 namespace slug {

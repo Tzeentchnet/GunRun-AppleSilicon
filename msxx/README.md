@@ -6,7 +6,7 @@ This is the Xbox 360 download version. Its program is translated ahead of time a
 - `engine/` our part of the runtime: shaders and HDR, for Direct3D 12 and Vulkan
 - `menu/`, `shade/`, `attack/`, `capture/` the menu, shaders, Score attack and recorder of the other games, with the few
   differences XX needs
-- `linux/`, `mac/`, `compat/` building for Linux and for the Mac, and small headers for the compiler
+- `linux/`, `mac/`, `compat/` building for Linux, two scripts for a build on a Mac, and small headers for the compiler
 - `game.cmake` adds `game/` and the folders it needs to the port's `CMakeLists.txt`
 - `rexglue.patch` every line of the runtime that we changed
 - `UPSTREAM.md` repairs taken over from newer versions of the runtime

@@ -56,6 +56,10 @@ player() {
 	cc over6.cpp over6 -I$LAUNCHER/port -I$LAUNCHER/recomp-common
 	cc wait6.cpp wait6 -I$LAUNCHER/port -I$LAUNCHER/recomp-common
 	cc shade6.cpp shade6 "${DRAW[@]}"
+	# the player's own music
+	local MUSIC=("-DSLUG_GAME_HEADER=\"$SHARED/slug_songs.h\"" -I$NEO/machine -I$NEO/port)
+	cc music6.cpp music6 "${MUSIC[@]}" "${MENU[@]}"; cc $NEO/port/soundtrack.cpp soundtrack "${MUSIC[@]}" "${MENU[@]}"
+	cc $NEO/machine/soundtrack.cpp music "${MUSIC[@]}" "${MENU[@]}"; cc $NEO/port/decoders.cpp decoders
 	cc ms6play.cpp ms6play -Iattackhud -I$SHARED/training -I$LAUNCHER/recomp-common -I$SHARED -I$FLY/core/deps/libretro-common/include -I$ZLIBINC -I$SDL/include
 	# the other games'
 	cc $SHARED/look/recomp-common/menu.cpp menu "${MENU[@]}"
@@ -71,7 +75,7 @@ player() {
 	cc $O/attack6.cpp attack -Iattackhud -I$SHARED/training "${MENU[@]}"
 	cc $O/capture6.cpp capture "${MENU[@]}" -I$NEO/third_party -I$LAUNCHER/port -I$SLUG/lib/faac/include
 	local utf8=(); [ $SYSTEM != windows ] || { "$TOOLS/bin/windres" -O coff "$SHARED/utf8.rc" "$O/utf8.o"; utf8=(utf8.o); }	# its text is UTF-8: folders with any letters
-	cd "$O"; "$CXX" $PLAYLINK "${utf8[@]}" ms6play.o menu6.o buttons6.o over6.o wait6.o menu.o shade6.o shading.o border.o settings.o attack.o hdr.o capture.o "$ENCODERS" "$SDLLIB" "$ZLIBLIB" -o "$OUT/ms6play$EXE" $SYSLIBS
+	cd "$O"; "$CXX" $PLAYLINK "${utf8[@]}" ms6play.o menu6.o buttons6.o over6.o wait6.o menu.o shade6.o shading.o border.o settings.o attack.o hdr.o capture.o music6.o soundtrack.o music.o decoders.o "$ENCODERS" "$SDLLIB" "$ZLIBLIB" -o "$OUT/ms6play$EXE" $SYSLIBS
 	cp "$SDLLIB" "$OUT/"; [ "$LIBRASHADER" = none ] || cp "$LIBRASHADER" "$OUT/"; cp -r "$PRIVATE/parts/engine/shaders" "$PRIVATE/parts/engine/borders" "$OUT/"
 }
 for part in $PARTS; do $part; echo "$part done"; done

@@ -71,7 +71,7 @@ static const std::pair<const char *, const char *> kWords[] = {
         "Go back with Backspace or the left shoulder. Replay (the ] key, or click the right stick) shows your last try "
         "and hands you the controls when it ends. You can change these buttons on the launcher's Controllers page."},
     {"rewind",
-        "Hold R or the left trigger to run the game backwards, up to about a minute. Let go and you play on from "
+        "Hold R or the left trigger to run the game backwards, up to 90 seconds. Let go and you play on from "
         "there."},
     {"rewind_countdown",
         "Gives you a countdown to get ready when you let go of rewind. Off goes straight back to the game."},

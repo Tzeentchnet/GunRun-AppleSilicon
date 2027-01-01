@@ -18,11 +18,12 @@
 #include "hdr_spirv.h"
 #include "tell.h"
 
-REXCVAR_DEFINE_BOOL(hdr, false, "UI/Presenter", "Show the picture in HDR10 if the screen can");
+REXCVAR_DEFINE_STRING(hdr, "false", "UI/Presenter", "Show the picture in HDR10 if the screen can: false, subtle, true");
 REXCVAR_DEFINE_INT32(hdr_peak, 1000, "UI/Presenter", "HDR: the brightest, in nits").range(100, 10000);
 REXCVAR_DEFINE_INT32(hdr_paper, 0, "UI/Presenter", "HDR: a plain white, in nits; 0: what the system uses").range(0, 1000);
 REXCVAR_DEFINE_INT32(hdr_contrast, 5, "UI/Presenter", "HDR: 0 to 10, 5 as made").range(0, 10);
 REXCVAR_DEFINE_BOOL(hdr_wide, false, "UI/Presenter", "HDR: stronger colours");
+static bool HdrOn() { return REXCVAR_GET(hdr) != "false"; }
 
 namespace rex::ui {
 namespace {
@@ -46,7 +47,7 @@ const char* Pretend() { return nullptr; }
 }  // namespace
 std::string HdrTrouble() {
   std::lock_guard guard(g_lock);
-  return REXCVAR_GET(hdr) ? g_trouble : std::string();
+  return HdrOn() ? g_trouble : std::string();
 }
 bool HdrShown() { return g_shown; }
 bool CaptureHdr(std::string file) {
@@ -142,6 +143,7 @@ struct VulkanHdr::Impl {
     l.paper = REXCVAR_GET(hdr_paper) ? float(REXCVAR_GET(hdr_paper)) : kUsualPaper;
     l.contrast = REXCVAR_GET(hdr_contrast);
     l.wide = REXCVAR_GET(hdr_wide);
+    l.subtle = REXCVAR_GET(hdr) == "subtle";
     return l;
   }
   void Words() {  // for the menu's row
@@ -353,13 +355,13 @@ bool VulkanHdr::Wanted(VkSurfaceKHR surface) {
   Impl& m = *impl_;
 #ifdef __APPLE__
   // MoltenVK offers HDR10 whatever the screen is, so nobody here knows yet if it would look right: as in the other games, not on a Mac
-  if (m.on != REXCVAR_GET(hdr)) {
-    m.on = REXCVAR_GET(hdr);
+  if (m.on != HdrOn()) {
+    m.on = HdrOn();
     Say(m.on ? "HDR doesn't work on a Mac yet. The picture stays the normal one." : "");
   }
   return false;
 #endif
-  const bool on = REXCVAR_GET(hdr);
+  const bool on = HdrOn();
   static int before = -1;  // for the check's lines: what the setting was
   if (before != int(on)) {
     Report(std::string("HDR: ") + (before < 0 ? on ? "on in the settings" : "off in the settings" : on ? "turned on in the menu" : "turned off in the menu"));
@@ -394,7 +396,7 @@ bool VulkanHdr::Pick(VkPhysicalDevice card, const std::vector<VkSurfaceFormatKHR
 #ifdef __APPLE__
   return false;  // (see Wanted)
 #endif
-  if (!REXCVAR_GET(hdr) || (m.on && m.broken)) return false;
+  if (!HdrOn() || (m.on && m.broken)) return false;
   m.on = true;
   if (!m.told) {  // (once, for the check on a Deck: who could offer it, and what is offered)
     m.told = true;

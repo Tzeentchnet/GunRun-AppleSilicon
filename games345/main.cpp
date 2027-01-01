@@ -93,14 +93,16 @@ void slugDump(const char *file);
 } // namespace ms3edge
 
 #include "../shared/slug_qol_watch.h"
+#include "../shared/slug_boss_neo.h"
 #include "../shared/slug_timer_neo.h"
 #include <thread>
 #include "../shared/slug_tabs.h"
+#include "../shared/slug_debug.h"
 #include "slug_calm.h"
 #include "../shared/slug_credit.h"
 #include "sound_filter.h"
 #include "../shared/slug_sound.h"
-#include "soundtrack.h"
+#include "../shared/slug_music.h"
 #include "backdrop.h"
 #include "gadgets.h"
 #include "side_art.h"
@@ -146,7 +148,7 @@ bool Picking(const Board &b);
 #include <zlib.h>
 
 namespace recomp {
-void MenuUsesPad(bool pad);
+void MenuUsesPad(bool pad, bool select);
 }
 
 using namespace neogecomp;
@@ -198,6 +200,8 @@ constexpr const char *kInBoth[] = {"shader", "slowdown", "start_in", "online_sta
 // file)
 #include "../shared/slug_operator.h"
 
+char g_slugGame = '3'; // mslug3, mslug4, mslug5
+
 bool InSlugMenu(const std::string &name, const std::string &category) {
     if (name == "overscan") { // 4:3 only, which SLUG_NOW begins with
         const char *now = std::getenv("SLUG_NOW");
@@ -207,19 +211,25 @@ bool InSlugMenu(const std::string &name, const std::string &category) {
         "overlay_opacity", "fullscreen", "resume_countdown", "vulcan_fix", "slug_preset", "shape", "area", "picture",
         "volume", "speed", "system_mode", "difficulty", "lives",
 #define X(key, ...) #key,
+        SLUG_VOLUMES(X)
+#undef X
+#define X(key, ...) #key,
         SLUG_OPERATOR(X)
 #undef X
 #define X(key, ...) #key,
-            SLUG_QOL(X) SLUG_LAG(X) SLUG_FLASH(X)
+            SLUG_QOL(X) SLUG_LAG(X) SLUG_FLASH(X) SLUG_MUSIC(X)
 #undef X
     };
-    return category == "Cheats" || category == "Hit boxes" || category == kTrainingPage ||
+    return category == "Cheats" || category == slugdebug::kPage || category == "Hit boxes" || category == kTrainingPage ||
         std::any_of(std::begin(kShared), std::end(kShared), [&name](const char *one) { return name == one; });
 }
 bool InGameMenu(const recomp::FeatureInfo &feature) {
     const std::string name = feature.name, category = feature.category;
     if (std::getenv("SLUG_NOW") && !InSlugMenu(name, category)) {
         return false;
+    }
+    if (name == "slug_attack" && g_slugGame != '3') {
+        return false; // D is 4 and 5's own button for it
     }
     if (category == recomp::layout::kBoard || category == "Arcade monitor") {
         return false; // (the board's operator settings: the launcher's Board card; the CRT: its Settings)
@@ -236,12 +246,15 @@ int MenuRank(const std::string &name) {
     if (std::getenv("SLUG_NOW")) { // Our launcher's settings, in the order 1, 2 and X have them
         if (name == "show_credits") return MenuRank("show_level"); // Right after it: the sort keeps the list's order
         static const char *const kSlug[] = {"slug_preset", "shape", "area", "picture", "fullscreen", "volume",
+#define X(key, ...) #key,
+            SLUG_VOLUMES(X)
+#undef X
             "system_mode", "speed", "difficulty", "lives", "vulcan_fix",
 #define X(key, ...) #key,
             SLUG_OPERATOR(X)
 #undef X
 #define X(key, ...) #key,
-                SLUG_QOL(X) SLUG_LAG(X) SLUG_FLASH(X)
+                SLUG_QOL(X) SLUG_LAG(X) SLUG_FLASH(X) SLUG_MUSIC(X)
 #undef X
         };
         for (size_t i = 0; i < std::size(kSlug); i++) {
@@ -471,8 +484,6 @@ void LoadUserCheats(const std::string &settingsPath) {
 }
 
 // Rapid fire (slug_qol.h), the shoot button's: the same in all six games
-char g_slugGame = '3';
-
 int SlugQol(const char *name, const std::vector<int> &features) {
     const size_t at = FeatureIndex(name);
     return at < features.size() ? features[at] : 0;
@@ -484,6 +495,17 @@ const slugqol::Facts &SlugFacts() {
 }
 
 void SlugRapid(Board &board, const std::vector<int> &features) {
+    // Slug attack on D: 3 only
+    static slugqol::AttackButton attack;
+    if (g_slugGame == '3' && SlugQol("slug_attack", features) && SlugQol("debug_destroy", features) <= 0) {
+        const bool mission = slugqol::Mission(SlugFacts(), board.ram.data()) != 0;
+        for (int side = 0; side < 2; side++) {
+            board.inputs[side] = attack.Step(side, board.inputs[side], kInButton1, kInButton2, kInButton4,
+                mission && slugqol::Riding(SlugFacts(), board.ram.data(), side), board.frame);
+        }
+    } else {
+        attack = {};
+    }
     static slugqol::RapidFire rapid;
     static const size_t at = FeatureIndex("rapid_fire");
     if (at >= features.size() || !features[at]) {
@@ -491,7 +513,8 @@ void SlugRapid(Board &board, const std::vector<int> &features) {
     }
     for (int side = 0; side < 2; side++) {
         board.inputs[side] = rapid.Step(side, board.inputs[side], kInButton1,
-            slugqol::Repeats(SlugFacts(), board.ram.data(), side, SlugQol("vulcan_fix", features) != 0), board.frame);
+            !attack.sides[side].attacks && slugqol::Repeats(SlugFacts(), board.ram.data(), side, SlugQol("vulcan_fix", features) != 0),
+            board.frame);
     }
 }
 // What the frontend reads the host's devices into, when the game asks
@@ -508,7 +531,7 @@ struct Controls {
     // it held for a while, and a change of screen on the way can start the count again. With 300 frames the test menu
     // opens, and stays open while the switch is still held)
     static constexpr int kTestPressFrames = 300;
-    bool nineService = true; // (9 is the service switch too, unless a control has been given it)
+    bool Hot(recomp::HotAction which, const bool *keys) const { return recomp::HotHeld(*bindings, table->table, which, keys); }
     uint32_t scripted[2] = {0, 0}, scriptedSystem = 0; // (checks: --press and --system)
     uint64_t reads = 0;
     // What was pressed to close the menu (the button that chose Load state, say) is not the game's until let go: each
@@ -581,7 +604,7 @@ struct Controls {
         out[1] = oneWay[1].Of((p2 & kBoardBits) | scripted[1]);
         out[2] = scriptedSystem;
         const bool switches = ((p1 | p2) & (port::kStartBit | port::kCoinBit)) || coinHeld || coinFrames > 0 || testFrames > 0 ||
-                              keys[SDL_SCANCODE_F2] || keys[SDL_SCANCODE_F3] || (nineService && keys[SDL_SCANCODE_9]);
+                              Hot(recomp::kHotTest, keys) || Hot(recomp::kHotService, keys);
         return !switches && out[2] == 0;
     }
 
@@ -607,7 +630,17 @@ struct Controls {
             board->inputs[0] = 0;
             board->system &= ~NeoGeo::kSelect1;
         }
+        // The presses that open the makers' menu (slug_debug.h)
+        const auto answer = makers.Step(*board, SlugFacts().game);
+        if (answer == slugdebug::Opener::kNotNow) makersNot = true;
+        if (answer != slugdebug::Opener::kAsIs) {
+            const bool press = answer == slugdebug::Opener::kPress;
+            board->inputs[0] = press ? 0x80 : 0;
+            board->system = (board->system & ~(kSysStart1 | NeoGeo::kSelect1)) | (press ? static_cast<uint32_t>(NeoGeo::kSelect1) : 0u);
+        }
     }
+    slugdebug::Opener makers;
+    bool makersNot = false; // It could not be opened: to be said
 
     void ReadBoard() {
         readThisFrame = true;
@@ -676,7 +709,7 @@ struct Controls {
                 system |= kSysCoin1;
             }
         }
-        const bool test = keys[SDL_SCANCODE_F2];
+        const bool test = Hot(recomp::kHotTest, keys);
         if (test && !testHeld) {
             testFrames = kTestPressFrames;
         }
@@ -685,7 +718,7 @@ struct Controls {
             system |= kSysTest;
             testFrames -= testFrames > 0;
         }
-        if (keys[SDL_SCANCODE_F3] || (nineService && keys[SDL_SCANCODE_9])) {
+        if (Hot(recomp::kHotService, keys)) {
             system |= kSysService;
         }
         board->system = system;
@@ -827,7 +860,6 @@ int main(int argc, char **argv) {
     // (--record-video FILE: the whole run recorded, from its first frame; --export-video FILE, with --replay: the kept
     // match made into a video with no window, as fast as the machine goes, then the program ends: the launcher's Export)
     std::string recordVideoFile, exportVideoFile;
-    std::string soundtrackFolder; // (--soundtrack DIR: custom soundtrack folder; empty: soundtrack beside settings.ini)
     uint64_t saveReplayAt = 0; // (--save-replay FRAME: the Video page's Save replay chosen at that frame: checks)
     struct Held {
         uint64_t from, count;
@@ -901,8 +933,6 @@ int main(int argc, char **argv) {
             settingsPath = argv[++i];
         } else if (a == "--saves" && i + 1 < argc) {
             savesFolder = argv[++i];
-        } else if (a == "--soundtrack" && i + 1 < argc) {
-            soundtrackFolder = argv[++i];
         } else if (a == "--fullscreen") {
             fullscreen = true;
         } else if (a == "--mute") {
@@ -2314,75 +2344,16 @@ int main(int argc, char **argv) {
     slug::SoundFilter soundFilter;
     std::vector<int16_t> soundPlayed;
     const size_t soundFilterAt = FeatureIndex("sound_filter");
-    // The custom soundtrack (port/soundtrack.h): a stream of its own, at its files' rate, opened when it first plays
-    port::SoundtrackPlayer soundtrack;
-    const size_t soundtrackAt = FeatureIndex("custom_soundtrack");
-    bool soundtrackOn = false;
-    int soundtrackValue = -1;
-    SDL_AudioStream *music = nullptr;
-    SDL_AudioSpec musicSpec{SDL_AUDIO_F32, 2, 0};
-    bool musicSilent = false;
-    std::vector<float> musicMade;
-    auto soundtrackDir = [&]() -> std::string {
-        if (!soundtrackFolder.empty()) {
-            return soundtrackFolder;
-        }
-        if (settingsPath.empty()) {
-            return "";
-        }
-        return port::PathText(port::TextPath(settingsPath).parent_path() / "soundtrack");
-    };
-    auto soundtrackFollow = [&](bool force = false) {
-        const bool configured = ThisGame().soundtrack.driver != Soundtrack::Driver::None && board->soundtrack.Configured();
-        const int value = configured && soundtrackAt < features.size() ? features[soundtrackAt] : 0;
-        const bool on = value > 0;
-        if (!force && value == soundtrackValue) {
-            return;
-        }
-        soundtrackValue = value;
-        soundtrackOn = on;
-        if (!on) {
-            board->soundtrack.Replace({});
-            board->soundtrack.state.song = -1;
-            if (music) {
-                SDL_ClearAudioStream(music);
-            }
-            return;
-        }
-        const std::string folder = soundtrackDir();
-        if (folder.empty()) {
-            return;
-        }
-        std::error_code error;
-        const std::filesystem::path dir = port::TextPath(folder);
-        if (soundtrackFolder.empty()) {
-            std::filesystem::create_directories(dir, error);
-        }
-        if (std::filesystem::is_directory(dir, error)) {
-            const std::string list = "The songs of " + (config.count("name") ? config["name"] : gameId) +
-                                     " a custom soundtrack can play: name the file as the first column (or\n"
-                                     "the number, the second), with .ogg, .flac, .mp3 or .wav; or name it in soundtrack.ini.\n"
-                                     "(With no file named for a song, the folder's files play as a playlist instead.)\n\n" +
-                                     port::SongList(board->soundtrack);
-            std::vector<uint8_t> have;
-            if (!ReadWholeFile(port::PathText(dir / "songs.txt"), have) || std::string(have.begin(), have.end()) != list) {
-                if (FILE *f = fopen(port::PathText(dir / "songs.txt").c_str(), "wb")) {
-                    fwrite(list.data(), 1, list.size(), f);
-                    fclose(f);
-                }
-            }
-        }
-        const int found = soundtrack.Open(folder, board->soundtrack, value == 2);
-        if (getenv("NEOGECOMP_SOUNDTRACK_LOG")) {
-            fprintf(stderr, "soundtrack: %d %s from %s\n", found, soundtrack.IsPlaylist() ? "files as a playlist" : "songs", folder.c_str());
-        }
+    slug::Music ownMusic; // slug_music.h: the player's own music, added to the game's sound
+    const size_t ownMusicAt = FeatureIndex("custom_soundtrack");
+    auto ownMusicFollow = [&](bool again = false) {
+        ownMusic.Follow(board->soundtrack,
+            std::getenv("SLUG_NOW") && ownMusicAt < features.size() ? features[ownMusicAt] : slug::Music::kOff,
+            settingsPath.empty() ? std::filesystem::path() : port::TextPath(settingsPath).parent_path() / "soundtrack", again);
     };
     auto clearAudio = [&]() {
         if (audio) {
             SDL_ClearAudioStream(audio);
-        }
-        if (music) {
-            SDL_ClearAudioStream(music);
         }
     };
     auto openAudio = [&]() {
@@ -2804,10 +2775,8 @@ int main(int argc, char **argv) {
     const recomp::MenuCommand beginRow{kTrainingPage, SLUG_START, SLUG_START_WORDS};
     // (the Training mode page's Frame advance: after the game's own commands)
     const recomp::MenuCommand stepRow{kTrainingPage, "Frame advance",
-                                      "Stops the game, for studying it a frame at a time: then O, Tab or a gamepad's right trigger "
-                                      "goes on by one frame (held: frame after frame), and the frame's number is at the bottom of "
-                                      "the picture. P, or this row again, starts it again. The game runs exactly the frames it "
-                                      "would; the Speed row above slows it instead."};
+        "Lets you study the game one picture at a time. This pauses it. Then O goes on to the next picture, and P plays "
+        "on, unless you changed those hotkeys."};
     // (the Replay slots page's: ReplayRun)
     const recomp::MenuCommand replayRecordRow{kReplaysPage, "Record replay",
                                               "Records your play from now into the Replay slot below, until this row again (or "
@@ -2872,6 +2841,7 @@ int main(int argc, char **argv) {
     bool hostWanted = false, hostRowStop = false;
     int firstGameCommand = 0, stepCommand = -1, replayCommand = -1, sceneCommand = -1, picturesCommand = -1, crtCommand = -1;
     int videoCommand = -1, capCommand = -1;
+    int makersCommand = -1; // The Debug page: open the makers' menu
     int buttonSetupCommand = -1;
     Uint64 buttonResetAsked = 0;   // Reset buttons, pressed once: when
     bool buttonSetupAsked = false; // (the Game page's Set up buttons, opened at the loop's next turn)
@@ -2935,6 +2905,11 @@ int main(int argc, char **argv) {
                                                                           : "Turn on Keep my matches, then play a match: when it's over it is kept here."});
                 matchRowList.push_back({0, MatchDo::None});
             }
+        }
+        makersCommand = -1;
+        if (slugdebug::FactsOf(SlugFacts().game)) {
+            makersCommand = static_cast<int>(menuConfig.commands.size());
+            menuConfig.commands.push_back({slugdebug::kPage, slugdebug::kOpen, slugdebug::kOpenWords});
         }
         capCommand = static_cast<int>(menuConfig.commands.size());
         menuConfig.commands.push_back({recomp::layout::kVideo, SLUG_CAP_VIDEO, SLUG_CAP_VIDEO_WORDS});
@@ -3065,11 +3040,13 @@ int main(int argc, char **argv) {
                             "What the training session's dummy does: stands, crouches, jumps, records (player 1's controls work it) or replays a recording (one choice); how it guards; "
                             "whether it answers with its recording; Coin's recording keys.",
                             false});
+        mc.pages.push_back({SLUG_RUSH_TITLE, recomp::layout::kGame, SLUG_RUSH_PAGE_WORDS, false});
         mc.pages.push_back({hitboxes::kPage, kTrainingPage,
             "Boxes over the picture that show what can hit what. You can turn each kind on or off and change its "
             "color.",
             false});
         // (the Gadgets page under Display: framed panels in the margins beside the picture, port/gadgets.h)
+        mc.pages.push_back({slugdebug::kPage, kTrainingPage, slugdebug::kPageWords, false});
         shaders.Pages(mc);
         mc.pages.push_back({kGadgetsPage, recomp::layout::kDisplay,
                             "Framed panels in the space a wide window leaves at the picture's sides: the game's speed "
@@ -3139,10 +3116,13 @@ int main(int argc, char **argv) {
                     continue; // The Capture tab's, as 1, 2 and X have them
                 }
                 if (!c.category.empty() && c.category != kTrainingPage && c.category != "Cheats" &&
-                    c.category != "Game" && c.category != "Controls") {
+                    c.category != "Game" && c.category != "Controls" && c.category != SLUG_RUSH_TITLE) {
                     c.category = kNotShown;
                 }
             }
+        }
+        if (makersCommand >= 0) {
+            mc.commands[makersCommand].category = slugdebug::kPage;
         }
         recomp::layout::Tabbed(mc, rows);
         if (slugOnly) {
@@ -3154,7 +3134,8 @@ int main(int argc, char **argv) {
                                     }),
                     page.rows.end());
                 if (!page.parent.empty() && page.name != recomp::layout::kVideo && page.name != kTrainingPage &&
-                    page.name != "Hit boxes" && page.name != "Cheats" && !IsShaderPage(page.name)) {
+                    page.name != "Hit boxes" && page.name != "Cheats" && page.name != SLUG_RUSH_TITLE &&
+                    !IsShaderPage(page.name)) {
                     page.parent = kNotShown;
                 }
             }
@@ -3175,6 +3156,11 @@ int main(int argc, char **argv) {
                                                !IsShaderPage(row.title));
                                    }),
                     tab.rows.end());
+            }
+        }
+        for (recomp::MenuPage &page : mc.pages) {
+            if (page.name == slugdebug::kPage) {
+                page.parent = kTrainingPage;
             }
         }
         if (std::getenv("SLUG_NOW")) {
@@ -3296,14 +3282,13 @@ int main(int argc, char **argv) {
         return "";
     };
     const bool tabFree = !keyBound(SDL_SCANCODE_TAB); // (Tab opens the menu too, unless fast forward or another has it)
-    controls.nineService = !keyBound(SDL_SCANCODE_9);
     controls.touch = &touch;
     auto attach = [&]() {
         controls.board = board.get();
         board->onInputRead = [](void *context) { static_cast<Controls *>(context)->Read(); };
         board->onInputReadContext = &controls;
         board->soundtrack.FindMusic(board->m1, ThisGame().soundtrack);
-        soundtrackFollow(true);
+        ownMusicFollow(true);
     };
     attach();
 
@@ -3461,6 +3446,24 @@ int main(int argc, char **argv) {
     };
     // (Start and Select of one gamepad held together: they open the menu, and close it)
     recomp::sdl::MenuChord chord;
+    auto freePlay = [&]() {
+        static const size_t at = FeatureIndex(std::string("coins"));
+        return at >= features.size() || features[at] <= 0;
+    };
+    // (Select alone too, while it is no button of the game's, or only the coins' that Free play needs none of)
+    auto selectOpens = [&]() {
+        static const bool chosen = recomp::MenuButtonsFromEnvironment() != recomp::MenuButtons::Chord;
+        const recomp::PadInput back{SDL_GAMEPAD_BUTTON_BACK, -1};
+        for (int p = 0; chosen && p < 2; p++) {
+            for (int a = 0; controls.pads[p] && a < table.table.count; a++) {
+                if (bindings.pad[p][a] == back && (std::string(table.table.actions[a].name) != "coin" || !freePlay())) {
+                    return false;
+                }
+            }
+        }
+        return chosen;
+    };
+    bool wasFree = true;
     // (compact on the CRT itself, by itself: recomp-common/arcade_sdl.h)
     auto compactMenu = [&]() { return arcade.OnArcade(window); };
     // The menu's own picture: the picture under it (frozen) turned back by the menu's turn, so the menu lays itself out
@@ -3783,9 +3786,6 @@ int main(int argc, char **argv) {
         }
         if (!hw.Sound().empty()) {
             recorder.Sound(hw.Sound().data(), hw.Sound().size() / Hw::kSoundChannels, static_cast<int>(hw.SampleRate()));
-        }
-        if (!musicMade.empty() && soundtrack.Rate() > 0) {
-            recorder.Music(musicMade.data(), musicMade.size() / 2, soundtrack.Rate());
         }
         if (board->frame < videoFrame) {
             videoFrame = board->frame > 0 ? board->frame - 1 : 0; // (taken back, by rewind or a state: on from there)
@@ -4236,8 +4236,8 @@ int main(int argc, char **argv) {
     };
     bool resetWanted = false, beginWanted = slugMission > 0, slugFirst = beginWanted, paused = false,
          matchRetryHeld = false;
-    // 0: Score attack, 1: Speedrun
-    int gameCommandWanted = slugattack::Asked() && ThisGame().command ? slugattack::AskedTimed() : -1;
+    // A run (slugattack::Kind), or -1
+    int gameCommandWanted = ThisGame().command ? slugattack::AskedKind() : -1;
     uint32_t attackHeld = 0;
     uint32_t toolsOffHeld = ~0u; // Rewind's and Fast forward's buttons while those are off
     bool commandOnMvs = false; // (the board made for the command begun is an MVS whatever the System mode: Game::commandOnMvs)
@@ -4330,6 +4330,12 @@ int main(int argc, char **argv) {
                 }
                 menu.Note("Both players' buttons are back as they first were.");
                 return;
+            } else if (makersCommand >= 0 && chosen.id == makersCommand) {
+                if (!featureOn("debug_menu")) {
+                    menu.Note(slugdebug::kOpenOff);
+                    return;
+                }
+                controls.makers.Ask();
             } else if (chosen.id == stepCommand) {
                 stop(!paused);
             } else if (capCommand >= 0 && chosen.id >= capCommand && chosen.id < capCommand + 6) {
@@ -5832,7 +5838,7 @@ int main(int argc, char **argv) {
                !(ThisGame().unseen && ThisGame().unseen(*board, hooked()) >= 0) &&
                !replaying && !replayRun.playing && !matches.playing && !rollbackTest && !(net && net->Watching()) &&
                !(controls.touch && controls.touch->Shown()) && !anyAutofire() &&
-               !SlugQol("rapid_fire", features) && ms3edge::slugMayRunAhead();
+               !SlugQol("rapid_fire", features) && !(g_slugGame == '3' && SlugQol("slug_attack", features)) && ms3edge::slugMayRunAhead();
     };
     // (the scripted controls, --press and --system, as they are at frame `f`: checks)
     auto scriptAt = [&](uint64_t f) {
@@ -5968,7 +5974,7 @@ int main(int argc, char **argv) {
     };
     // The Set up buttons' steps: the stick's four ways, A B C D in a row, Start, and the coin (an AES's Select), each by its
     // place in the table; the game's own names for the buttons (game.cfg's `buttons`) where it has them
-    auto buttonSetupSteps = [&]() {
+    auto buttonSetupSteps = [&](bool coin) {
         const auto at = [&](const char *name) {
             for (int i = 0; i < table.table.count; i++) {
                 if (!strcmp(table.table.actions[i].name, name)) {
@@ -5991,7 +5997,7 @@ int main(int argc, char **argv) {
             buttons.push_back(action);
         }
         const int directions[4] = {at("up"), at("down"), at("left"), at("right")};
-        return recomp::sdl::SixButtonSteps(names, labels, directions, buttons, at("start"), at("coin"));
+        return recomp::sdl::SixButtonSteps(names, labels, directions, buttons, at("start"), coin ? at("coin") : -1);
     };
     // (whose a gamepad is: the players' own; a check's made-up one is the first player's)
     constexpr SDL_JoystickID kTestPad = 4242;
@@ -6003,14 +6009,15 @@ int main(int argc, char **argv) {
         }
         return !setupTests.empty() && id == kTestPad ? 0 : -1;
     };
-    auto startButtonSetup = [&]() {
+    auto startButtonSetup = [&](bool onlyCoin = false) {
         buttonSetup.Start(
-            buttonSetupSteps(), net ? 1 : 2, setupPlayerOf, // (online this machine's player has player 1's controls: netControls)
+            buttonSetupSteps(onlyCoin || !freePlay()), net ? 1 : 2, setupPlayerOf, // (online this machine's player has player 1's controls: netControls)
             [&](int player, bool gamepad, int action) {
                 return gamepad ? recomp::sdl::PanelInput{bindings.pad[player][action].button, bindings.pad[player][action].axis, SDL_SCANCODE_UNKNOWN}
                                : recomp::sdl::PanelInput{-1, -1, bindings.key[player][action]};
             },
-            recomp::sdl::PanelLayout{port::kButtons, 1}); // (A B C D in one row, as on an AES's control panel)
+            recomp::sdl::PanelLayout{port::kButtons, 1}, // (A B C D in one row, as on an AES's control panel)
+            onlyCoin ? recomp::ActionNamed(table.table, "coin") : -1);
     };
     // (where the online match's own menu, openNetMenu, is shown: over the game,
     // which goes on; drawn upright on the hud's picture, so the mouse is mapped back through the menu's turn)
@@ -6055,6 +6062,8 @@ int main(int argc, char **argv) {
                 file.save();
             }
             (net ? netScreen.menu : menu).Note(changed.empty() ? "Your buttons are as they were." : "Your buttons are set.");
+        } else if (result == recomp::sdl::ButtonSetup::Result::Cancelled) {
+            (net ? netScreen.menu : menu).Note("Your buttons are as they were.");
         }
         return true;
     };
@@ -6167,7 +6176,8 @@ int main(int argc, char **argv) {
     // go-between starts it again: state 0 is where the player was
     int slugExit = 0;
     const size_t shapeAt = FeatureIndex("shape"), areaAt = FeatureIndex("area"), slugSpeedAt = FeatureIndex("speed"),
-                 volumeAt = FeatureIndex("volume"), slugSystemAt = FeatureIndex("system_mode"),
+                 volumeAt = FeatureIndex("volume"), musicVolumeAt = FeatureIndex("music_volume"),
+                 effectsVolumeAt = FeatureIndex("effects_volume"), slugSystemAt = FeatureIndex("system_mode"),
                  slugLangAt = FeatureIndex("game_language"), slugFullAt = FeatureIndex("fullscreen");
     const bool slugMenu = shapeAt < features.size();
     const size_t fps60At = FeatureIndex("fps60"); // 60fps
@@ -6309,6 +6319,9 @@ int main(int argc, char **argv) {
 
     slugqol::MissionBegins qolBegins;
     slugqol::Moments qolMoments;
+    slugboss::Fight bossFight;
+    slugboss::Look bossNow;
+    uint64_t bossFrame = 0;
     uint64_t qolFrame = 0;
     uint64_t runFrame = ~0ull; // The last one the clock of a Speedrun counted
     const auto qolSave = [&](int mission) {
@@ -6377,6 +6390,8 @@ int main(int argc, char **argv) {
                 slugSpeed = features[slugSpeedAt];
                 board->SetCpuSpeed(slugSpeed ? 1 : 2);
             }
+            slug::SoundParts::Music() = 100 - 10 * features[musicVolumeAt];
+            slug::SoundParts::Effects() = 100 - 10 * features[effectsVolumeAt];
             if (features[volumeAt] != slugVolume) {
                 slugVolume = features[volumeAt];
                 if (audio) {
@@ -6503,12 +6518,15 @@ int main(int argc, char **argv) {
         SDL_Event e;
         while (SDL_PollEvent(&e)) {
             idleMouse.Event(e);
+            if (e.type == SDL_EVENT_WINDOW_FOCUS_GAINED && !settingsPath.empty() && !buttonSetup.IsOpen()) {
+                bindings = recomp::LoadBindings(settingsPath, table.table); // (the launcher may have changed them meanwhile)
+            }
             // The menu's hints name the keys or the gamepad's buttons, whichever was used last
             if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
                 (e.type == SDL_EVENT_GAMEPAD_AXIS_MOTION && (e.gaxis.value > 16000 || e.gaxis.value < -16000))) {
-                recomp::MenuUsesPad(true);
+                recomp::MenuUsesPad(true, selectOpens());
             } else if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-                recomp::MenuUsesPad(false);
+                recomp::MenuUsesPad(false, true);
             }
             if (net && e.type != SDL_EVENT_QUIT && e.type != SDL_EVENT_GAMEPAD_ADDED && e.type != SDL_EVENT_GAMEPAD_REMOVED) {
                 // (online: the chat and the match's menu in a match; Esc gives up the wait, or closes after it)
@@ -6594,35 +6612,26 @@ int main(int argc, char **argv) {
                     shading->Wait();
                 }
                 goFullScreen(window, !isFullScreen(window));
-            } else if (e.type == SDL_EVENT_KEY_DOWN && keyBound(e.key.scancode)) {
+            } else if (const int hot = e.type == SDL_EVENT_KEY_DOWN ? recomp::HotOfKey(bindings, table.table, e.key.scancode) : -1;
+                       e.type == SDL_EVENT_KEY_DOWN && hot < 0 && keyBound(e.key.scancode)) {
                 // (a key the player has given to the game does only that)
-            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_P) {
+            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && hot == recomp::kHotPause) {
                 stop(!paused);
-            } else if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_O) {
-                if (paused) {
-                    steps++; // (held: frame after frame)
-                } else {
-                    stop(true);
-                }
-            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_F5) {
-                stateKey(recomp::kStateSave);
-            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_F9) {
-                stateKey(recomp::kStateLoad);
-            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_F8) {
+            } else if (e.type == SDL_EVENT_KEY_DOWN && hot == recomp::kHotStep) {
+                steps += paused; // (only while it stands. Held: frame after frame)
+            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && hot == recomp::kHotRecord) {
                 replayAsk(e.key.mod & SDL_KMOD_SHIFT ? 2 : 1); // (F8: Record replay or its end; Shift+F8: Play replay)
-            } else if (e.type == SDL_EVENT_KEY_DOWN && (e.key.scancode == SDL_SCANCODE_F6 || e.key.scancode == SDL_SCANCODE_F7)) {
-                stateKey(e.key.scancode == SDL_SCANCODE_F7 ? recomp::kStateSlotNext : recomp::kStateSlotPrev);
-            } else if (e.type == SDL_EVENT_KEY_DOWN && (e.key.scancode == SDL_SCANCODE_MINUS || e.key.scancode == SDL_SCANCODE_EQUALS)) {
+            } else if (e.type == SDL_EVENT_KEY_DOWN && (hot == recomp::kHotSlower || hot == recomp::kHotFaster)) {
                 // (slower, faster: the menu's Speed row's speeds)
                 if (slugattack::On()) {
                     say(slugattack::NotHere());
                     continue;
                 }
                 const int now = menu.Speed() < 0 ? recomp::layout::kFull : menu.Speed();
-                menu.SetSpeed(std::clamp(now + (e.key.scancode == SDL_SCANCODE_EQUALS ? 1 : -1), 0, recomp::layout::kSpeedCount - 1));
+                menu.SetSpeed(std::clamp(now + (hot == recomp::kHotFaster ? 1 : -1), 0, recomp::layout::kSpeedCount - 1));
                 speed = menu.Speed() < 0 ? recomp::layout::kFull : menu.Speed();
                 say(std::string("SPEED ") + recomp::layout::SpeedOf(speed).name);
-            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && e.key.scancode == SDL_SCANCODE_F12) {
+            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && hot == recomp::kHotShot) {
                 if ((e.key.mod & SDL_KMOD_ALT) && (e.key.mod & SDL_KMOD_SHIFT)) {
                     cap_last(); // Alt+Shift+F12: the last 30 seconds
                 } else if (e.key.mod & SDL_KMOD_ALT) {
@@ -6690,13 +6699,25 @@ int main(int argc, char **argv) {
                 menuRepeat.Step(menuHeld()); // (the panel has its own buttons: the menu's are not asked, nor its chord)
             } else if (touch.TakeMenuPress()) {
                 toggleMenu();
-            } else if (chord.Step(controls.pads, 2)) {
+            } else if (chord.Step(controls.pads, 2, selectOpens())) {
                 toggleMenu();
             } else if (menu.IsOpen() && !chord.held) {
                 if (const unsigned pressed = menuRepeat.Step(menuHeld())) {
                     handleChosen(menu.Buttons(pressed));
                 }
             }
+            // (Free play switched off: the coins need a button)
+            const bool freeNow = freePlay();
+            if (wasFree && !freeNow && menu.IsOpen() && !buttonSetup.IsOpen()) {
+                const int coin = recomp::ActionNamed(table.table, "coin");
+                for (int p = 0; p < 2; p++) {
+                    if (coin >= 0 && controls.pads[p] && bindings.pad[p][coin] == recomp::PadInput{}) {
+                        startButtonSetup(true);
+                        break;
+                    }
+                }
+            }
+            wasFree = freeNow;
         } else if (netOn) {
             // (in a match, the match's own menu: Start and Select together open it as Esc does, and close it (a gamepad whose
             // Guide Steam has, with no other menu button, can still reach it); in it what is newly pressed, as the menu's)
@@ -6822,6 +6843,10 @@ int main(int argc, char **argv) {
             beginNowAt = 0;
             beginWanted = true;
         }
+        if (controls.makersNot) {
+            controls.makersNot = false;
+            say(slugdebug::kOpenNot);
+        }
         if (commandAt && frameCount == commandAt && ThisGame().command) {
             commandAt = 0;
             gameCommandWanted = commandAtWhich;
@@ -6829,7 +6854,7 @@ int main(int argc, char **argv) {
         if (replayRun.playing && !netOn && (beginWanted || gameCommandWanted >= 0 || resetWanted)) {
             replayStop(false); // (the new board is made from the player's, with their EEPROM, flash and features, not the replay's)
         }
-        if (const int again = gameCommandWanted >= 0 && ThisGame().command ? slugattack::RestartToBegin(gameCommandWanted == 1)
+        if (const int again = gameCommandWanted >= 0 && ThisGame().command ? slugattack::RestartToBegin(gameCommandWanted)
                 : resetWanted && !beginWanted && gameCommandWanted < 0     ? slugattack::RestartToTitle()
                                                                            : 0) {
             if (!slug_crt_on()) slugKeep({{slugFullAt, isFullScreen(window) ? 1 : 0}});
@@ -7323,7 +7348,7 @@ int main(int argc, char **argv) {
                                 ? kYes
                                 : 0))) {
                     case kAgain:
-                        gameCommandWanted = slugattack::Timed();
+                        gameCommandWanted = slugattack::Which();
                         break;
                     case kTitle:
                         resetWanted = true;
@@ -7459,9 +7484,20 @@ int main(int argc, char **argv) {
             board->frame > qolFrame + 16) {
             qolRumble.Stop(qolShake); // held still, or somewhere else
         }
+        // Boss health bar
+        if (unseen || booting || !(SlugQol("boss_health", features) || slugattack::Rush())) {
+            if (bossNow.fight) bossFight.Lost(), bossNow = {};
+        } else if (board->frame != bossFrame) {
+            if (board->frame < bossFrame || board->frame > bossFrame + 16) bossFight.Lost(); // Loaded, rewound, begun
+            bossFrame = board->frame;
+            bossNow = bossFight.Step(SlugFacts(), board->ram.data());
+        }
         if (slugattack::Timed() && !unseen && !booting && board->frame != runFrame) {
             runFrame = board->frame;
-            slugattack::Time(runFrame, slugtimer::LookAt(SlugFacts(), board->ram.data()), slugtimer::kNeoRate);
+            const slugtimer::Look look = slugtimer::LookAt(SlugFacts(), board->ram.data());
+            slugattack::Time(runFrame, look, slugtimer::kNeoRate);
+            slugattack::Fights(
+                runFrame, look, bossNow, bossFight.Mission(), SlugFacts().missions, slugtimer::kNeoRate);
         }
         if (slugMenu && board->frame != qolFrame) {
             if (unseen || booting || netOn || board->frame < qolFrame ||
@@ -7473,7 +7509,8 @@ int main(int argc, char **argv) {
             if (!unseen && !booting && !netOn) {
                 const uint8_t *ram = board->ram.data();
                 if (const int mission = qolBegins.Step(SlugFacts(), ram); mission && !replayRun.playing &&
-                    SlugQol("autosave", features) == 0 && !slugattack::On() && (!stopAfter || qolLog)) {
+                    SlugQol("autosave", features) == 0 && !slugattack::On() && !board->featureWords[slugdebug::kOpened] &&
+                    (!stopAfter || qolLog)) {
                     const uint64_t from = SDL_GetTicksNS();
                     qolSave(mission);
                     if (qolLog) {
@@ -7566,8 +7603,6 @@ int main(int argc, char **argv) {
             noteFrames = 2;
             if (!fastSoundOn()) {
                 clearAudio();
-            } else if (music) {
-                SDL_ClearAudioStream(music);
             }
             hw.Sound().clear();
         } else {
@@ -8162,6 +8197,13 @@ int main(int argc, char **argv) {
                         slugattack::On() ? -1 : 0, words, 0xFFFFFFFFu);
                 }
             }
+            if (slugattack::BossBar(SlugQol("boss_health", features) != 0)) {
+                slugboss::DrawBar(bossNow, [&hud](float x0, float y0, float x1, float y1, uint32_t fill, uint32_t edge) {
+                    const float across = static_cast<float>(hud.width), down = static_cast<float>(hud.height);
+                    hud.Mark(static_cast<int>(x0 * across), static_cast<int>(y0 * down), static_cast<int>(x1 * across),
+                        static_cast<int>(y1 * down), fill, edge);
+                }, [&hud](float x, float y, const char *words) { hud.Text(x, y, 0, words, 0xFFFFFFFFu); });
+            }
             if (const std::string clock = slugattack::Clock(); !clock.empty()) {
                 hud.Text(0.985f, slugtimer::kPlace, 1, clock, slugattack::ClockColor());
             }
@@ -8432,8 +8474,8 @@ int main(int argc, char **argv) {
         // kAudioMost waiting (the game catching up after the host held it up) the frame's sound is left out. Slowed or
         // faster (the Speed row) it is played slower or faster by as much, as cps2recomp does; stopped, a frame on plays
         // its own frame's.
-        soundtrackFollow();
-        musicMade.clear();
+        ownMusicFollow();
+        ownMusic.Mix(board->soundtrack.state, hw.Sound().data(), hw.Sound().size() / Hw::kSoundChannels, hw.SampleRate());
         const recomp::layout::Speed rate = recomp::layout::SpeedOf(speed);
         const double kAudioWaiting = std::max(0.028, 0.012 + 2.0 * audioFrames / 48000), kAudioMost = std::max(0.11, kAudioWaiting + 0.08);
         const double pace = paused ? 1.0 : static_cast<double>(rate.frames) / rate.ticks;
@@ -8467,39 +8509,6 @@ int main(int argc, char **argv) {
             audioSteady = paused ? 0 : audioSteady + 1;
         } else {
             audioSteady = 0;
-        }
-        if (soundtrackOn && soundtrack.Any()) {
-            const bool heard = !fast && !unseen && !booting && !paused && !menu.IsOpen() && !qolQuiet;
-            soundtrack.Make(board->soundtrack.state, heard, musicMade);
-            if (!musicMade.empty() && !mute && (!stopAfter || realTime)) {
-                const int mrate = soundtrack.Rate();
-                if (!music) {
-                    musicSpec.freq = mrate;
-                    music = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &musicSpec, nullptr, nullptr);
-                    if (music) {
-                        SDL_ResumeAudioStreamDevice(music);
-                    } else {
-                        fprintf(stderr, "Audio (soundtrack): %s\n", SDL_GetError());
-                    }
-                } else if (mrate != musicSpec.freq) {
-                    musicSpec.freq = mrate;
-                    SDL_SetAudioStreamFormat(music, &musicSpec, nullptr);
-                }
-            }
-            if (music && !musicMade.empty()) {
-                if (musicSilent != (muted || audioLog)) {
-                    musicSilent = muted || audioLog;
-                    SDL_SetAudioStreamGain(music, musicSilent ? 0.0f : 1.0f);
-                }
-                double waiting = SDL_GetAudioStreamQueued(music) / (8.0 * musicSpec.freq) / pace;
-                if (waiting > kAudioMost) {
-                    SDL_ClearAudioStream(music);
-                    waiting = 0;
-                }
-                const double ratio = (1.0 + std::clamp((waiting - kAudioWaiting) * 0.5, -0.02, 0.02)) * pace;
-                SDL_SetAudioStreamFrequencyRatio(music, static_cast<float>(ratio));
-                SDL_PutAudioStreamData(music, musicMade.data(), static_cast<int>(musicMade.size() * sizeof(float)));
-            }
         }
         if (!soundLog.empty()) {
             static FILE *soundFile = fopen(soundLog.c_str(), "wb");
@@ -8989,9 +8998,6 @@ int main(int argc, char **argv) {
             printf("run-ahead: %llu times run again early, in the wait (%llu of them past the frame's time)\n",
                    static_cast<unsigned long long>(aheadEarly), static_cast<unsigned long long>(aheadEarlyLate));
         }
-    }
-    if (music) {
-        SDL_DestroyAudioStream(music);
     }
     const int result = !exportVideoFile.empty() && !exportDone ? 1 : hw.Report();
     if (getenv("NEOGECOMP_REPORT_INPUT")) {

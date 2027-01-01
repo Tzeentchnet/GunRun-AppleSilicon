@@ -18,9 +18,13 @@ namespace neogecomp {
 constexpr const char *kHdrPage = "HDR settings";
 
 inline std::vector<recomp::FeatureInfo> SlugHdrFeature(const char *category = "Display", unsigned flags = 0) {
-    return {{"hdr", category, "HDR",
-        "Brighter highlights, for an HDR screen such as the Steam Deck OLED's. Best together with a CRT shader.", flags,
-        {"Off", "On"}}};
+    recomp::FeatureInfo row{"hdr", category, "HDR",
+        "Brighter highlights, for an HDR screen such as the Steam Deck OLED's. Subtle keeps the picture as bright as it is "
+        "and lifts only the brightest parts. Strong lifts the whole bright half, best together with a CRT shader.",
+        flags, {"Off", "Subtle", "Strong"}};
+    row.ids = {"off", "subtle", "strong"};
+    row.numbered = {"off", "strong", "subtle"}; // (1 was On)
+    return {row};
 }
 
 class Hdr {
@@ -37,7 +41,9 @@ public:
         }
         recomp::Ini ini(path_);
         ini.load();
-        on_ = recomp::FeatureValues(ini, SlugHdrFeature())[0] != 0;
+        const int mode = recomp::FeatureValues(ini, SlugHdrFeature())[0];
+        on_ = mode != 0;
+        look.subtle = mode == 1;
 #ifdef __linux__ // For the log
         fprintf(stderr, "HDR: %s in the settings\n", on_ ? "on" : "off");
 #endif
@@ -56,6 +62,7 @@ public:
     }
 
     bool On() const { return on_; }
+    int Mode() const { return !on_ ? 0 : look.subtle ? 1 : 2; } // The row's
 
     // The picture is to be shown in HDR now
     bool Use() const {
@@ -107,7 +114,7 @@ public:
     }
 
     // ---- the menu's
-    static std::vector<std::string> Choices() { return {"Off", "On"}; }
+    static std::vector<std::string> Choices() { return SlugHdrFeature()[0].choices; }
 
     // Else the row stays on Off
     bool CanChoose() const { return offer_ != slughdr::Offer::No; }
@@ -132,8 +139,9 @@ public:
         return what + (on_ ? " HDR settings, below, has the brightness." : "");
     }
 
-    void Choose(bool on) {
-        on_ = on;
+    void Choose(int mode) {
+        on_ = mode != 0;
+        look.subtle = mode == 1;
 #ifdef __linux__
         fprintf(stderr, "HDR: turned %s in the menu\n", on_ ? "on" : "off");
 #endif
@@ -141,7 +149,7 @@ public:
         if (!path_.empty()) {
             recomp::Ini ini(path_);
             ini.load();
-            recomp::SetFeature(ini, SlugHdrFeature(), 0, on);
+            recomp::SetFeature(ini, SlugHdrFeature(), 0, mode);
             ini.save();
         }
     }
@@ -149,7 +157,7 @@ public:
     void Reset() {
         look = {};
         look.paper = slughdr::UsualPaper();
-        Choose(false);
+        Choose(0);
         Keep();
     }
 

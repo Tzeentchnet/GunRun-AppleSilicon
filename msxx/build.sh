@@ -9,14 +9,15 @@
 #   ../metalslugxx/generated   the game's translated code, made here from the player's own copy (../Assets/58410972); never in the source folder
 #   linux/          what cmake needs to know to build for Linux here on Windows
 # SYSTEM=windows (the one that is shipped, Direct3D 12) | windows-vulkan (a test of the Vulkan half, never shipped) | linux | mac.
-#   mac is built on a Mac with Apple silicon; cmake, ninja and python3 are taken from the PATH there. mac/rexglue/ has the files that
-#   only the Mac needs; they are copied into rexglue at the start.
+#   mac is built on a Mac (ARCH=arm64, or x86_64 for an Intel one); cmake, ninja and python3 are taken from the PATH there. Only there the
+#   game is translated on the same computer too; elsewhere that is Windows' work.
 #   Each has its own folder for half-made files and its own src/out/PLATFORM.
 # HIDE_PATHS=1: no folder names of this computer in the program (always so on Linux). On Windows still off: it changes the bytes.
 # KEEP="-k 0": goes on after a file that does not compile, to see all of them.
 # LIMIT=200: stops after so many seconds with exit code 75, so that others get their turn; the next call goes on.
 set -e
 HERE=$(cd "$(dirname "$0")" && (pwd -W 2>/dev/null || pwd)); SRC=$(dirname "$HERE"); XX=$(dirname "$SRC"); W=$(dirname "$(dirname "$XX")")
+SLUG=${SLUG:-$W/slug-src}; [ -d "$SLUG/shared" ] || SLUG=$(dirname "$HERE"); [ -d "$SLUG/shared" ] || SLUG=$(dirname "$XX")/slug-src	# the other games' sources: their music player is used here too (the last place: the Mac's folder)
 OUT=${1:?where to}; case $OUT in /*|?:*) ;; *) OUT=$PWD/$OUT ;; esac; shift; PARTS=${*:-libs engine translate game}
 
 SYSTEM=${SYSTEM:-windows}
@@ -36,8 +37,7 @@ case $SYSTEM in
 		for l in asound pulse pipewire-0.3 jack udev; do for f in "$XX_SDK/usr/lib/x86_64-linux-gnu/lib$l.so."*.*; do [ ! -f "$f" ] || { n=${l^^}; ON+=("-D${n//-/_}_LIB=$f"); }; done; done ;;
 	mac) PLATFORM=mac-${ARCH/x86_64/amd64}; EXE=; SO=dylib; O=objmac-$ARCH; HIDE_PATHS=1	# (13.3: the first whose own C++ library writes numbers as text)
 		# (nothing from Homebrew: it would be missing on other Macs)
-		ON=(-DCMAKE_OSX_ARCHITECTURES=$ARCH -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOS:-13.3} "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local;/opt/local")
-		(cd "$HERE/mac/rexglue" && find . -type f) | while read -r f; do cmp -s "$HERE/mac/rexglue/$f" "$SRC/$f" || { mkdir -p "$SRC/$(dirname "$f")"; cp "$HERE/mac/rexglue/$f" "$SRC/$f"; }; done ;;
+		ON=(-DCMAKE_OSX_ARCHITECTURES=$ARCH -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOS:-13.3} "-DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local;/opt/local") ;;
 	*) echo "SYSTEM=$SYSTEM?"; exit 1 ;;
 esac
 B=${TMPDIRXX:-$XX/$O}	# half-made files; may be thrown away
@@ -74,7 +74,7 @@ configure() {
 	"$CMAKE" -S "$GAME" -B "$B" -G Ninja -DCMAKE_MAKE_PROGRAM="$NINJA" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
 		"${ON[@]}" "${L[@]}" -DPython3_EXECUTABLE="$PYTHON" \
 		"-DCMAKE_C_FLAGS=$F" "-DCMAKE_CXX_FLAGS=$F $X -DREXGLUE_ENABLE_PERF_COUNTERS" \
-		-DREXSDK_DIR="$SRC" -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF > "$B/configure.txt" 2>&1 || { tail -20 "$B/configure.txt"; exit 1; }
+		-DREXSDK_DIR="$SRC" -DSLUG="$SLUG" -DREXGLUE_ENABLE_TRACY=OFF -DREXGLUE_BUILD_TESTS=OFF > "$B/configure.txt" 2>&1 || { tail -20 "$B/configure.txt"; exit 1; }
 }
 make() { nice -n 19 "$NINJA" -C "$B" -j$JOBS $KEEP "$@" > "$B/last.txt" 2>&1 || { grep -m5 "error\|FAILED" "$B/last.txt"; exit 1; }; }
 objects() {	# objects TARGET: compiles what TARGET is made of, a few files at a time

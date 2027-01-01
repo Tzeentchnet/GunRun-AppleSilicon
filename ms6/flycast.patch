@@ -4,6 +4,7 @@ Flycast as in https://github.com/PocketLucho/Dolphin-Blue---Recomp, commit 9ec0c
  core/build.h                       |    5 +
  core/chd.h                         |   61 +-
  core/game_config.h                 |   25 +-
+ core/hw/aica/sgc_if.cpp            |   12 +
  core/hw/naomi/awcartridge.h        |    2 +
  core/hw/naomi/naomi_cart.cpp       |    5 +-
  core/hw/pvr/spg.cpp                |   12 +-
@@ -28,7 +29,7 @@ Flycast as in https://github.com/PocketLucho/Dolphin-Blue---Recomp, commit 9ec0c
  shell/libretro/link.T              |    3 +-
  vnba/builder/Makefile              |    5 +-
  vnba/tools/mingw-toolchain.cmake   |    7 +-
- 28 files changed, 976 insertions(+), 3237 deletions(-)
+ 29 files changed, 988 insertions(+), 3237 deletions(-)
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 187d6eb..7e7c963 100644
 --- a/CMakeLists.txt
@@ -255,6 +256,45 @@ index 3efc813..afff9c7 100644
 +#define GAME_IDLE_HEAD      0x8C05B3A4u
 +#define GAME_IDLE_HEAD_HASH 0x7FDCDEE4u
 +#define GAME_IDLE_CYCLES    16
+diff --git a/core/hw/aica/sgc_if.cpp b/core/hw/aica/sgc_if.cpp
+index f206767..9494852 100755
+--- a/core/hw/aica/sgc_if.cpp
++++ b/core/hw/aica/sgc_if.cpp
+@@ -30,6 +30,8 @@
+ 
+ #include <algorithm>
+ #include <cmath>
++#include "../ms6/core/ms6_show.h"
++extern "C" { MS6_SHOW int ms6_no_music = 0, ms6_music_level = 100, ms6_effects_level = 100; }	// (the player: its own music is on; how loud, in percent)
+ 
+ #undef FAR
+ 
+@@ -699,15 +701,25 @@ struct ChannelEx
+ 		return true;
+ 	}
+ 
++	// The two halves of its music stream: rings of 0x2000 samples at fixed places (a third one after them has the voices)
++	bool Ms6Music() const { return ccd->LPCTL && ccd->PCMS == 0 && ccd->LEA == 0x2000 && (SA == 0x1F7F80 || SA == 0x1FBFC0); }
++
+ 	void Step(SampleType& mixl, SampleType& mixr)
+ 	{
+ 		SampleType oLeft, oRight, oDsp;
+ 
+ 		Step(oLeft, oRight, oDsp);
++		if (ms6_no_music && Ms6Music())
++			oDsp = 0;
++		const int level = ms6_music_level == ms6_effects_level ? ms6_music_level : Ms6Music() ? ms6_music_level : ms6_effects_level;
++		if (level != 100)
++			oLeft = oLeft * level / 100, oRight = oRight * level / 100, oDsp = oDsp * level / 100;
+ 
+ 		*VolMix.DSPOut += oDsp;
+ 		if (oLeft + oRight == 0 && !config::DSPEnabled)
+ 			oLeft = oRight = oDsp >> 4;
++		if (ms6_no_music && Ms6Music())	// (the player's own plays instead)
++			oLeft = oRight = 0;
+ 
+ 		mixl += oLeft;
+ 		mixr += oRight;
 diff --git a/core/hw/naomi/awcartridge.h b/core/hw/naomi/awcartridge.h
 index 8c07c8f..3c70e0a 100644
 --- a/core/hw/naomi/awcartridge.h

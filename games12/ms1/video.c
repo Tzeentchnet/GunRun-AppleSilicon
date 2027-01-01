@@ -511,7 +511,8 @@ static void capture_ring(terrain_view *v,uint32_t r,uint32_t map,int base,int sh
         else if (v->ring_age[k] < 9)
             v->ring_age[k]++;
         int loading = v->ring_age[k] < 9 && !(ring60(0x8200 + base + k) & 63) && x >= 0 && x < w && map_address(data);
-        if (loading && !height) continue; // Not begun
+        // Not begun, or its height is still that of the column before
+        if (loading && (!height || v->ring_age[k] == 1)) continue;
         ExtStrip *s=ext_strip(&v->layer,x,top,1);
         for(int y=top;y<top+rows;y++) {
             int n=(y+offset)&31, a=(base+k)*64+2*n;
@@ -961,6 +962,12 @@ static void summit_side(margin_layer *out, uint32_t map, int cx, int cy, int mar
     out->origin = 64 - cx;
 }
 
+// A slot of four tiles that holds the first tile of this taller column already.
+static int carries(uint32_t data, int h, int run, int world, int slot) {
+    uint32_t p = data + 4u * (world * h + (run & 255));
+    return run >> 8 > 4 && map_address(p) && lspc_vram[64 * slot] == bus_peek16(p);
+}
+
 static void prepare_margins(void) {
     static const uint32_t records[]={0x106f6c,0x107fe8,0x108064,0x1080e0};
     int margin=(ng_screen_w-320)/2;
@@ -980,6 +987,26 @@ static void prepare_margins(void) {
                 memset(&margins[i], 0, sizeof margins[i]);
                 at_slot[base] = &margins[i];
                 draw_next_layer(i, &margins[i], main_dx, main_dy);
+            }
+            continue;
+        }
+        // Mission 3: the pale sky behind the wall is switched off once it is out of the 4:3 picture. In the left side it
+        // goes on from its map, at its quarter of the speed, until the woods are there.
+        const int past = (int16_t)bus_peek16(records[0] + 4) + main_dx - 1553;
+        if (i == 3 && !map && map_long(records[0] + 14) == 0x92f16 && past >= 0 && past < 96) {
+            margin_layer *out = &margins[i];
+            const int cx = 184 + past / 4, top = (int16_t)bus_peek16(r + 8);
+            memset(out, 0, sizeof *out);
+            at_slot[1 + bus_peek16(r + 40)] = out;
+            for (int world = (cx - margin) >> 4; 16 * world - cx < 8; world++) {
+                margin_column *c = &out->col[out->count++];
+                c->sx = 16 * world - cx + margin;
+                c->top = top;
+                for (int t = 0; t < 16; t++) {
+                    const int y = ((top + NG_FIRST_VISIBLE) >> 4) + t;
+                    const uint32_t p = 0xca7b4 + 4u * (world * 10 + y);
+                    if (y >= 0 && y < 10) c->cells[t][0] = bus_peek16(p), c->cells[t][1] = bus_peek16(p + 2);
+                }
             }
             continue;
         }
@@ -1145,7 +1172,7 @@ static void prepare_margins(void) {
         /* If the seam tile straddles the viewport, the hardware is
          * still showing the old transparent tile. Clip its replacement
          * to the exposed part of the margin. */
-        if (map == 0x919de && cx > 1200 - half60now() && cx < 1216 && map_long(records[3] + 14) == 0x91c3e) {
+        if (map == 0x919de && cx >= 1200 - half60now() && cx < 1216 && map_long(records[3] + 14) == 0x91c3e) {
             unsigned next=map_long(0x91e0e + 4);
             if(map_address(next)){
                 margin_column *c=&out->col[out->count++];
@@ -1180,7 +1207,8 @@ static void prepare_margins(void) {
             unsigned pad=bounded && edge<w && map!=0x92276?padded_rows(v,data,w,h,edge,dir,first):0;
             int choice[16], matched=0;
             int start_j=side && (!(cx&15) || (bounded && edge>=w))?0:1;
-            for (int j=start_j;j<=5 && out->count<10;j++) {
+            const int handover=side && (map==0x91b82 || map==0x91d3c);
+            for (int j=handover?0:start_j;j<=5 && out->count<10;j++) {
                 int world=left+(side ? 20+j : -j);
                 int x=16*world-cx+margin;
                 if (x>=ng_screen_w || x+16<=0) break;
@@ -1226,21 +1254,52 @@ static void prepare_margins(void) {
                     }
                 }
                 /* The waterfall ring switches to a single row of foam
-                 * beyond the cliff. Do not loop the shipwreck there. */
+                 * beyond the cliff. Do not loop the shipwreck there.
+                 * The cliff goes on turned round until the rocks cover it. */
                 if(map==0x91c3e && world>=w && w==18 && h==19){
+                    int had=out->count;
                     if(!submitted) retained_column(out,r,slot,slot-base,x,cy);
+                    if(!submitted && world<w+4 && cx<0){
+                        margin_column *c=&out->col[had];
+                        if(out->count==had){c->sx=x;c->top=cy;out->count++;}
+                        for(int t=0;t<16;t++){
+                            int y=first+t;
+                            if(y<8 || y>17 || c->cells[t][0])continue;
+                            unsigned p=data+4u*((2*w-1-world)*h+y);
+                            put_cell(c,t,(terrain){bus_peek16(p),bus_peek16(p+2)^1});
+                        }
+                    }
                     continue;
                 }
                 /* During village handover a four-tile water slot can
-                 * carry the new hut tiles before its height is committed. */
-                if(map==0x91b82 && world>=0 && world<w && x>=margin+320 &&
-                   submitted && (lspc_vram[0x8200+slot]&63)==4 && (ring_byte(r+50+slot-base)&63)==11){
+                 * carry the new hut tiles before its height is committed.
+                 * So can the first column of the waterfall's rocks. */
+                if(handover && world>=0 && world<w && x>=margin+312 &&
+                   submitted && (lspc_vram[0x8200+slot]&63)==4 && carries(data,h,map_run(runs,world),world,slot)){
                     stale_slot[slot]=1;
                     margin_column *c=&out->col[out->count++];
                     c->sx=x;c->top=cy;
                     for(int t=0;t<16;t++){
                         int y=first+t;
-                        if(y>=0 && y<h) put_cell(c,t,lookup(v,world,y));
+                        uint32_t p=data+4u*(world*h+y);
+                        if(y>=map_top(runs,world) && y>=0 && y<h) put_cell(c,t,(terrain){bus_peek16(p),bus_peek16(p+2)});
+                    }
+                    continue;
+                }
+                if(j<start_j)continue;
+                // Mission 3: the street and the house with the soldiers in its windows end here, before a black ground.
+                // While the house stands (column 70, row 1) it goes on turned round, and the street as from column 59.
+                if (map == 0x92f16 && side && world >= 71 && world < 75 &&
+                    (!captured(v, 70, 1) || lookup(v, 70, 1).tile == 0x9bf6)) {
+                    if (submitted) stale_slot[slot] = 1;
+                    margin_column *c = &out->col[out->count++];
+                    c->sx = x;
+                    c->top = cy;
+                    for (int t = 0; t < 16; t++) {
+                        int y = first + t, road = y >= 14;
+                        if (y < 0 || y >= h) continue;
+                        uint32_t p = data + 4u * ((road ? world - 12 : 141 - world) * h + y);
+                        put_cell(c, t, (terrain){bus_peek16(p), bus_peek16(p + 2) ^ !road});
                     }
                     continue;
                 }
@@ -1419,6 +1478,22 @@ static void prepare_margins(void) {
                     }
                     if (submitted && y < sky) {
                         put_cell(c,t,(terrain){0,0});
+                        continue;
+                    }
+                    // Behind the bridge the sea meets an old quay wall that ends in the air (columns 30 to 33). The sea
+                    // goes on instead.
+                    if (map == 0x92224 && world < 34 && cx >= 544 && y >= 8 && y < h) {
+                        uint32_t p = data + 4u * ((34 + ((world + 2) & 3)) * h + y);
+                        put_cell(c, t, (terrain){bus_peek16(p), bus_peek16(p + 2)});
+                        continue;
+                    }
+                    // While that house comes down the street still goes on, and over it (rows 12 and 13) the foot of the
+                    // ruins the game puts in the house's place, turned round.
+                    if (map == 0x92f16 && cx <= 816 && world >= 72 && world < 76 && y >= 12 && y < h) {
+                        uint32_t p = data + 4u * ((world - 12) * h + y);
+                        terrain foot = lookup(v, 143 - world, y);
+                        put_cell(c, t, y < 14 ? (terrain){foot.tile, foot.attr ^ 1}
+                                              : (terrain){bus_peek16(p), bus_peek16(p + 2)});
                         continue;
                     }
                     if (y < sky && captured(v,world,y)) {

@@ -8,6 +8,7 @@
 
 #include "hud.h"
 #include "slug_display_names.h"
+#include "../slug_boss.h"
 #include "../slug_crt.h"
 #include "../training/slug_attack.h"
 #include "slug_shade.h"
@@ -24,6 +25,8 @@ extern int ng_screen_w;
 #include <algorithm>
 #include <cmath>
 #include <memory>
+
+extern "C" const slugboss::Look &SlugBoss(); // slug_qol12.cpp
 
 using namespace neogecomp;
 
@@ -356,7 +359,8 @@ const uint32_t *display_words(int screen, int *w, int *h, int *changed) {
     const char *const note = lag_note(); // An option turned itself down
     lag_speed_wanted = display.values[1] == 2;
     const std::string clock = slugattack::Clock();
-    if (!display.values[1] && !lag && !note && clock.empty()) {
+    const slugboss::Look &boss = SlugBoss();
+    if (!display.values[1] && !lag && !note && clock.empty() && !boss.fight) {
         display.from = 0;
         return nullptr;
     }
@@ -372,6 +376,11 @@ const uint32_t *display_words(int screen, int *w, int *h, int *changed) {
     *w = screen * port::Hud::kScale;
     *h = (screen == 400 || screen == 360 ? 225 : 224) * port::Hud::kScale;
     display.hud.Begin(*w, *h);
+    slugboss::DrawBar(boss, [w, h](float x0, float y0, float x1, float y1, uint32_t fill, uint32_t edge) {
+        const float across = static_cast<float>(*w), down = static_cast<float>(*h);
+        display.hud.Mark(static_cast<int>(x0 * across), static_cast<int>(y0 * down), static_cast<int>(x1 * across),
+            static_cast<int>(y1 * down), fill, edge);
+    }, [](float x, float y, const char *words) { display.hud.Text(x, y, 0, words); });
     if (display.values[1]) {
         display.hud.Text(0.985f, 0.015f, 1, slug::SpeedWords(display.values[1], display.rate, lag_late()));
     }

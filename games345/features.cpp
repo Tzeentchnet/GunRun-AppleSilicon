@@ -352,6 +352,10 @@ const std::vector<recomp::FeatureInfo> &AllFeatures() {
                 recomp::kFeatureEnhanced, {}});
             list.push_back({"volume", "Audio", "Volume", "How loud the game is. Changes right away.", 0,
                 {"100%", "90%", "80%", "70%", "60%", "50%", "40%", "30%", "20%", "10%", "Muted"}});
+#define X(key, tab, title, words, ...)                                                                                 \
+    list.push_back({#key, tab, title, words " Changes right away.", 0, {__VA_ARGS__}});
+            SLUG_VOLUMES(X)
+#undef X
             list.push_back({"difficulty", "Game", "Difficulty", "Takes effect the next time you start the game.", 0,
                 {"4 (normal)", "1 (easiest)", "2", "3", "5", "6", "7", "8 (hardest)"}});
             list.push_back({"lives", "Game", "Lives",
@@ -366,6 +370,9 @@ const std::vector<recomp::FeatureInfo> &AllFeatures() {
         list.push_back({#key, tab, title, words " Changes right away.", 0, {__VA_ARGS__}});
             SLUG_QOL(X)
             SLUG_FLASH(X)
+#undef X
+#define X(key, tab, title, words, ...) list.push_back({#key, tab, title, words, 0, {__VA_ARGS__}});
+            SLUG_MUSIC(X)
 #undef X
         }
         if (!ThisGame().readouts.empty()) {
@@ -396,8 +403,8 @@ const std::vector<recomp::FeatureInfo> &AllFeatures() {
         // (no Neo Geo game was made for a monitor on its side: the settings for turning the picture are left out, and
         // autofire, a shooting game's)
         for (const recomp::FeatureInfo &f : ToolkitFeatures()) {
-            if (f.name == "sound_filter" && std::getenv("SLUG_NOW")) {
-                continue; // slug_qol.h's row is in the list already, on the Audio tab
+            if ((f.name == "sound_filter" || f.name == "custom_soundtrack") && std::getenv("SLUG_NOW")) {
+                continue; // slug_qol.h's rows are in the list already, on the Audio tab
             }
             if (f.name != "screen" && f.name != "menu_orientation" && f.name != "scanline_direction") {
                 list.push_back(f);

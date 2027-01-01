@@ -2,14 +2,14 @@
 
     tools/mac_six.py ROMS RELEASE
 
-ROMS: the folder with your mslug6.zip, only read. RELEASE: a GunRun for Linux, unpacked. From its engine/libms6_game.so only
-the addresses are taken where the game's pieces of code begin: the translator can't find them all by itself, and there is no
-list of them here yet. The code itself is translated from your ROM, and has to have the same checksums as the code the
-release was made from.
+ROMS: the folder with your mslug6.zip, only read. RELEASE: a GunRun for Linux, unpacked. From its
+engine/libms6_game.so only the addresses are taken where the game's pieces of code begin: the translator can't find
+them all by itself, and there is no list of them here yet. The code itself is translated from your ROM, and has to
+have the same checksums as the code the release was made from.
 
-It gets the emulator core the patch in ms6/ is for (with git, the commit the patch names), puts ms6/ into it, builds it,
-lets it start the game once, translates, and compiles that. Everything goes to slug-private/mac-ARCH/ms6; what the app needs
-is in out/ there. Needed: Xcode's command line tools, cmake, ninja, tools/mac_sdl.py's libraries and
+It gets the emulator core the patch in ms6/ is for (with git, the commit the patch names), puts ms6/ into it, builds
+it, lets it start the game once, translates, and compiles that. Everything goes to slug-private/mac-ARCH/ms6; what the
+app needs is in out/ there. Needed: Xcode's command line tools, cmake, ninja, tools/mac_sdl.py's libraries and
 ready/objects.py neogecomp. What is made here is made from the game: don't publish it.
 """
 import hashlib
@@ -102,9 +102,11 @@ def translate(roms, release):
     made = {(int(a, 16), int(b, 16), int(c, 16), int(d)) for a, b, c, d in
             re.findall(r'\{ 0x(\w{8})u, 0x(\w{6})u, 0x(\w{8})u, (\d+)u,', (GEN / 'aot_gen_table.cpp').read_text())}
     missing = set(wanted) - made
-    print(len(made), 'pieces of code translated;', len(wanted) - len(missing), 'of', len(wanted), "of the release's are the same")
+    print(len(made), 'pieces of code translated;', len(wanted) - len(missing), 'of', len(wanted),
+          "of the release's are the same")
     if missing:
-        sys.exit(f'{len(missing)} are missing or differ, the first at {min(missing)[0]:08X}: another version of the game?')
+        sys.exit(f'{len(missing)} are missing or differ, the first at {min(missing)[0]:08X}: '
+                 'another version of the game?')
 
 
 def main():

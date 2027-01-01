@@ -25,6 +25,7 @@
 
 REXCVAR_DEFINE_BOOL(capture_keep, false, "Options", "Instant replay");
 REXCVAR_DECLARE(int32_t, audio_filter_hz);
+REXCVAR_DECLARE(int32_t, screenshot_key);
 
 namespace metalslugxx {
 namespace {
@@ -157,7 +158,7 @@ void CaptureStep() {
 void CaptureKeys() {
   static bool was = false;
   const auto down = [](int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; };
-  const bool now = down(VK_F12) && !rex::options::away;
+  const bool now = down(REXCVAR_GET(screenshot_key)) && !rex::options::away;
   if (now && !was) {
     if (!down(VK_MENU)) CaptureShot();
     else if (down(VK_SHIFT)) CaptureLast();

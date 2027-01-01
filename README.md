@@ -10,7 +10,7 @@ shaders, training tools and Score attack.</b></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
-  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20x86--64-informational">
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20x86--64%20%7C%20macOS-informational">
 </p>
 
 <p align="center">
@@ -42,7 +42,7 @@ This isn't a remake in a new engine. GunRun runs the games' own original code, r
 ## Getting started
 
 1. Download GunRun for your system from [Releases](../../releases) and unpack it into a new folder.
-2. Start `GunRun.exe`, or `gunrun.sh` on Linux.
+2. Start `GunRun.exe`, `gunrun.sh` on Linux, or GunRun on a Mac ([how to open it the first time](#download)).
 3. Choose the folder with your ROM sets. GunRun finds the games in it and tells you if something is missing.
 4. Pick a game and press Play. The default settings are fine, just play.
 
@@ -269,7 +269,7 @@ own copy in the `roms` folder and GunRun adds it when you start XX, or choose it
 | Save states | Working in 1 to 6. XX has its own save |
 | Windows 10 and 11 | Tested the most |
 | Linux, x86-64 | New, with much less testing than Windows |
-| Mac | In the works |
+| Mac, Apple silicon and Intel | Experimental: new in 1.0.6, tested on one M1 so far |
 | Online play | Planned for 1.1, see the [Roadmap](#roadmap) |
 
 Please report anything that looks or plays wrong in [Issues](../../issues). Say which game and mission it was, and add the
@@ -297,18 +297,22 @@ level's own scenery, taken from your copy of the game. Where a game never had an
 - **Speed, 1 to 5 and X:** Optimized gets rid of most of the original slowdown. Arcade keeps it.
 - **Less input lag:** several options, with a readout that shows what they do.
 - **Pick a mission:** start any mission, at its beginning or at a later part such as "Part 2: Market". In 1 to 6 you can
-  also start right at the boss.
+  also start right at the boss. A picture shows you where you'll begin.
 - **Score attack** with a score table for each game.
 - **Speedrun:** a whole game against the clock, from landing in Mission 1 to the last hit on the last boss.
-- **Training:** practice point, rewind (1 to 5 and X), fast forward at the speed you choose, input display and hit boxes.
+- **Boss Rush:** every mission's boss, one after the other, against the clock. Or pick one boss and fight just that one.
+- **Training:** practice point, rewind (1 to 6 and X), fast forward at the speed you choose, input display and hit boxes. There's also a debug page with the makers' own test switches.
 - **Cheats:** first weapon, infinite ammo, grenades, lives, time and vehicle armor, invincibility, and calling in a Slug
   (not in 6). All off unless you turn them on.
 - **Capture:** screenshots, videos, and the last 30 seconds as a video.
-- **The picture:** RetroArch's shaders with their settings, bilinear filtering, your own shader presets,
-  borders for 4:3 and for screens wider than the picture, HDR, V-Sync.
-- **CRT output, experimental, in every game except XX:** sends the games' real 15 kHz picture to a CRT, using
+- **The picture:** RetroArch's shaders with their settings, bilinear and bicubic filtering, your own shader presets,
+  borders for 4:3 and for screens wider than the picture, HDR (Subtle or Strong), V-Sync.
+- **Boss health bar** with the boss's name. Off unless you turn it on. In Boss Rush it's always there.
+- **Your own soundtrack:** play your own music files in place of a game's music. The game's page in the launcher has the
+  folder for them, and a list of the songs is in there.
+- **CRT output, experimental:** sends the games' real 15 kHz picture to a CRT, using
   [Switchres](https://github.com/antonioginer/switchres), the same tool GroovyMAME uses. On Windows it needs a Radeon card
-  with CRT Emudriver, on Linux it needs X11.
+  with CRT Emudriver, on Linux it needs X11. XX has no 15 kHz picture of its own, so there GunRun makes a 4:3 one from its wide one.
 - **Comfort:** autosave at each mission, rapid fire, controller rumble, Vulcan Fix, a softer sound filter, blood color,
   game language, straight to the title.
 
@@ -318,17 +322,23 @@ Not every game has every option. The launcher says which games a setting is for.
 
 | System | What to get |
 | --- | --- |
-| Windows 10 or 11, 64 bit | `GunRun-v1.0.4-Windows-x64.zip` |
-| Linux, x86-64 | `GunRun-v1.0.4-Linux-x64.tar.gz` |
+| Windows 10 or 11, 64 bit | `GunRun-v1.0.6-Windows-x64.zip` |
+| Linux, x86-64 | `GunRun-v1.0.6-Linux-x64.tar.gz` |
+| Mac, Apple silicon (experimental) | `GunRun-v1.0.6-macOS-arm64.dmg` |
+| Mac, Intel (experimental) | `GunRun-v1.0.6-macOS-x86_64.dmg` |
 
 **Windows:** unpack it anywhere except Program Files, and start `GunRun.exe`. The programs aren't signed. If Windows warns
 you, choose More info, then Run anyway.
+
+**Mac:** open the `.dmg` and drag GunRun into Applications. The app isn't signed with an Apple account, so macOS refuses it the
+first time. Open it once, close the message, then go to System Settings, Privacy & Security, and choose Open Anyway. After
+that it opens normally.
 
 **Linux:** unpack it on the computer it will run on, because copying through Windows or a USB stick can lose the files'
 permissions. Double-click `gunrun.sh` and choose Execute, or type `bash gunrun.sh`. It's a native program, you don't need
 Proton. On a Steam Deck, do this in Desktop Mode, then use Add to Steam in the launcher to get the games into Game Mode.
 
-**RecompLauncher:** both downloads carry the file [RecompLauncher](https://github.com/elripalda/RecompLauncher) needs to
+**RecompLauncher:** the Windows and Linux downloads carry the file [RecompLauncher](https://github.com/elripalda/RecompLauncher) needs to
 start each game by itself. Settings and saves then go into the folder it chooses.
 
 ### System requirements
@@ -364,8 +374,9 @@ They all use the same settings and saves, in the folder `user` next to the progr
 - **Add to Steam** and **Add shortcut** start the game through GunRun without opening the launcher's window. If you move
   the folder, add them again.
 - Some settings count from the next start of the game. The menu says so where that is the case.
-- **A newer version:** from 1.0.2 on, the launcher tells you when there is one, and Update installs it. You can also
-  unpack it over the old folder. Settings and saves stay either way. To turn the check off, go to Global settings, Updates.
+- **A newer version:** the button at the top of the launcher says "Update available" when there is one. It shows what's new,
+  installs it and opens GunRun again. In Big Picture it's in the Esc menu. You can also unpack a new version over the old
+  folder. Settings and saves stay either way. To turn the check off, go to Global settings, Updates.
 - **From a front-end or a command line:** `GunRun.exe --play mslug2` starts a game without the launcher's window, and
   quitting takes you back. On Linux it's `./gunrun --play mslug2`. The names are `mslug`, `mslug2`, `mslugx`, `mslug3`, `mslug4`, `mslug5`, `mslug6` and
   `mslugxx`. Add `--esc-quits` and Esc closes the game right away. F1 still opens the menu. There is also a setting for
@@ -389,17 +400,27 @@ Change them on the launcher's Controllers page or in a game's menu.
 | Throw weapon (XX) | <kbd>M</kbd> | <kbd>U</kbd> | LT |
 | Special melee attack (XX) | <kbd>,</kbd> | <kbd>I</kbd> | RT |
 | Start | <kbd>1</kbd> | <kbd>2</kbd> | Start |
-| Coin (with Free play off) | <kbd>5</kbd> | <kbd>6</kbd> | Select / Back |
+| Coin (with Free play off) | <kbd>5</kbd> | <kbd>6</kbd> | None. The game asks you for a button if it needs one |
 
 | Key | Does |
 | --- | --- |
-| <kbd>Esc</kbd> or <kbd>F1</kbd>, or the gamepad's Guide button | The menu |
+| <kbd>Esc</kbd> or <kbd>F1</kbd>, or Select / Back, Start and Select together, or Guide on the gamepad | The menu |
 | <kbd>F11</kbd> or <kbd>Alt</kbd>+<kbd>Enter</kbd> | Full screen. As a window, drag it to the size you like: each game remembers it |
-| <kbd>F12</kbd> | A screenshot |
+| <kbd>Tab</kbd> (held, with Fast forward on) | Fast forward |
+| <kbd>R</kbd> (held, 1 to 6 and X) | Rewind. Turn it on under Training first |
+
+Hotkeys. You can change these on the Controllers page too. If you give a hotkey's key to one of your buttons, the hotkey
+is left without a key, and the page tells you so.
+
+| Hotkey | Does |
+| --- | --- |
+| <kbd>P</kbd> | Pause. While it's paused, <kbd>O</kbd> goes on one picture at a time |
 | <kbd>F5</kbd> / <kbd>F9</kbd> (1 to 6 and X) | Save state / load state |
 | <kbd>F6</kbd> / <kbd>F7</kbd> (1 to 6 and X) | Save slot before / after |
-| <kbd>Tab</kbd> (held, with Fast forward on) | Fast forward |
-| <kbd>R</kbd> (held, 1 to 5 and X) | Rewind. Turn it on under Training first |
+| <kbd>F12</kbd> | A screenshot. With <kbd>Alt</kbd>, it starts and stops a video |
+| <kbd>F8</kbd> (1 to 6 and X) | Record a run. With <kbd>Shift</kbd>, play it back |
+| <kbd>-</kbd> / <kbd>=</kbd> (3, 4 and 5) | Slower / faster |
+| <kbd>F2</kbd> / <kbd>F3</kbd> (1 to 6 and X) | The arcade machine's test and service buttons |
 
 ## Menu
 
@@ -407,8 +428,8 @@ Every game has the same menu. A game leaves out what it doesn't have.
 
 - **Game:** screen shape, play area, speed, difficulty, lives, time limit, continues, free play, blood, game language,
   arcade (MVS) or home console (AES), and more.
-- **Display:** picture size, borders, shaders, HDR, V-Sync, 60fps, input lag readout.
-- **Audio:** volume, sound filter, mute in the background.
+- **Display:** picture size, borders, shaders, HDR, V-Sync, 60fps, boss health bar, input lag readout.
+- **Audio:** volume, also for music and effects separately, your own soundtrack, sound filter, mute in the background.
 - **Controls:** buttons, rapid fire, rumble, less input lag.
 - **System:** autosave, pause when you switch away, Esc closes the game.
 - **Training, Cheats, Capture:** see [above](#what-else-it-adds).
@@ -480,16 +501,15 @@ The game never sees that picture. Its logic, timing and difficulty stay as they 
 
 ## Roadmap
 
-**Next updates**
+**Main focus now: Android and Linux on ARM**
 
-- **Mac version**, for Apple silicon first, then Intel.
-- **A boss health bar**, which is off unless you turn it on.
-- **Boss Rush**
-- **Pictures of the starting places** in Pick a mission, so you see where you'll begin.
-- **CRT output and better 4:3 support for Metal Slug XX:** on a 4:3 screen, the missions will fill it. The menus were made
-  for widescreen, so they'll still be shown whole, with black bars above and below.
+These are built from 1.0.6. Work on 1.1 starts once GunRun runs on all of them.
 
-**Planned for 1.1**
+- **Android version**
+- **Mac version:** out since 1.0.6 as experimental. Next come the faults you report.
+- **Linux on ARM**
+
+**Planned for 1.1, after that**
 
 - **One shared engine for 1 to 5 and X:** you won't see it, but new features and fixes reach all of them at once. The next
   two build on it.
@@ -499,9 +519,8 @@ The game never sees that picture. Its logic, timing and difficulty stay as they 
 
 **Planned, no date yet**
 
-- **Linux on ARM and Android**
-- **Your own soundtrack** ([requested here](../../issues/32)): play your own music files in place of a game's music, for
-  example the arranged version from the Neo Geo CD.
+- **More explosions at once** in Full width, 1 to 5 and X: the arcade games leave some out when too much is going on. Enemies
+  and shots keep their arcade limit. This comes after the shared engine.
 - **90 and 120fps**
 - **A low-latency option for 60fps:** we'll explore predicting the extra frames instead of waiting for the game's next
   one. That would cut the added delay, but a guessed frame can be slightly off when something turns or stops.
@@ -518,6 +537,8 @@ The game never sees that picture. Its logic, timing and difficulty stay as they 
 - **Cut content:** some games, such as Metal Slug 5, are said to have unused parts left in their files. We'd like to see
   what's there and whether any of it can be brought back.
 - **Metal Slug 7,** the Nintendo DS game that XX is based on. You'd need your own copy.
+- **Classic sounds in 6 and XX** ([requested here](../../issues/51)): an option to play them with the sound effects of the
+  Neo Geo games.
 - **Custom levels** for the Neo Geo games.
 
 Missing something? Suggest it in [Issues](../../issues).
@@ -554,7 +575,8 @@ take the whole GunRun folder with you.
 
 **Why do some things pop in at the sides in Full width?** The games were made for a 4:3 screen. They create enemies, prisoners,
 items and anything else you can shoot just outside that picture, where you couldn't see it happen. The wide picture shows
-that spot, so there you can see them appear. We leave this as it is on purpose:
+that spot, so there you can see them appear. They only disappear past the edge of the wide picture, though. We leave the
+way they appear as it is on purpose:
 
 - Creating them earlier changes how the game plays. When we tried it, Metal Slug 1 got stuck.
 - Drawing them earlier would show you things you can't hit yet.
@@ -670,6 +692,8 @@ GunRun stands on other people's work:
   [Dolphin Blue - Recomp](https://github.com/PocketLucho/Dolphin-Blue---Recomp) by PocketLucho: the base of 6
 - [ner0](https://forums.libretro.com/t/flycast-atomiswave-service-button-transparant-character/25088) on the Libretro
   forums: found the hidden red blood setting of 6
+- [Tzeentchnet](https://github.com/Tzeentchnet): two fixes in 6, picking up weapons with Invincibility on and the black box
+  in Mission 1
 - [ReXGlue](https://github.com/rexglue/rexglue-sdk) by Tom Clay, which comes from [Xenia](https://xenia.jp), and
   [FluffyQuack's Metal Slug XX port](https://github.com/FluffyQuack/rexglue-MetalSlugXX): the base of XX
 - [MAME](https://www.mamedev.org), [Neo Geo Launcher](https://github.com/vornoff/neogeo-launcher) and the MiSTer cores:

@@ -53,7 +53,7 @@ def engine(*defines,o='-O3',extra=(),before=(),std=True,warn=()):return ['-DNEOG
 def neogecomp():
     t=Set('neogecomp');port=['-DNEOGECOMP_INTERPRETED_BUILD=1','-DRECOMP_MENU_BUTTON_DEFAULT="guide"','-DRECOMP_VERSION="0.4.0-beta.1"'];x=inc(B.SDL3/'include',N/'third_party',L/'faac/include',L/'switchres')
     t.add([N/f'port/{f}.cpp' for f in 'match_replay user_cheats scene video_record crash_log gpu_base gpu_neo netplay touch soundtrack'.split()]+[N/f'recomp-common/{f}.cpp' for f in('launcher/src/online','launcher/src/run_program')],engine(*port,extra=x))
-    t.add([N/'port/decoders.cpp'],engine(*port,extra=x,warn=['-w']));B.LINUX or B.MAC or t.add([H/'345/icon.rc'],[])
+    t.add([N/'port/decoders.cpp'],engine(*port,extra=x,warn=['-w']));B.LINUX or B.MAC or B.ANDROID or t.add([H/'345/icon.rc'],[])
     t.add([N/'games/mslug3/src/game.cpp',*[N/f'runtime/{f}.cpp' for f in 'features board_settings fight beat shmup runngun sports'.split()],N/'recomp-common/settings.cpp'],engine(),'neogecomp_game')
     t.add([N/'runtime/romset.cpp',*[N/f'machine/{f}.cpp' for f in 'm68k neogeo neogeo_cart neogeo_video neogeo_sound soundtrack z80'.split()]],engine(),'neogecomp_machine');t.add([N/f'third_party/{f}.cpp' for f in('ymfm_opn','ymfm_ssg','ymfm_adpcm')],engine(warn=['-w']),'neogecomp_machine');t.add([N/'runtime/recomp68k.cpp',N/'runtime/recomp_z80.cpp'],engine(),'neogecomp_machine')
     t.add([N/f'runtime/{f}.cpp' for f in('no_blocks68k','no_bios68k','no_z80_blocks')],engine(),'neogecomp_gen')

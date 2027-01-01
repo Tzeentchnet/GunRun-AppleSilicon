@@ -6,6 +6,7 @@
 #include "margin/preclip.h"
 #include "margin/ape.h"
 #include "../margin/leavers.h"
+#include "../margin/foe.h"
 // SPDX-License-Identifier: GPL-3.0-only
 // Copyright (C) 2026 Tommy McLeroy. Part of neogecomp; from cps2recomp: https://github.com/tmcleroy/cps2recomp
 // Modified by deaconblue5 for GunRun, December 2026.
@@ -535,6 +536,7 @@ void M68K::Execute(uint16_t op) {
 
     if (fps60::on && pc - 2 == 0xDD5A)
         fps60::made(a[0] & 0xffff, a[6], d[0], d[7]); // A drawing of an object goes into the list
+    foe::step(bus, pc - 2, d, a, *this); // What leaves the picture
     if (leavers::on && pc - 2 == 0xDD5A) leavers::at(leavers::Store, &bus, a);
     if (leavers::on && pc - 2 == 0x1A02A) leavers::at(leavers::Reject, &bus, a);
     if (leavers::on && pc - 2 == 0x5902) leavers::at(leavers::Free, &bus, a);

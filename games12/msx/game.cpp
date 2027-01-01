@@ -23,6 +23,7 @@
 #include "../../shared/training/nc/runtime/native68k.h"
 #include "../../shared/training/nc/runtime/runngun.h"
 #include "songs.h"
+#include "../../shared/slug_boss_neo.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -532,6 +533,7 @@ namespace {
     runngun::Facts Facts() {
         runngun::Facts f;
         f.stages = {"Mission 1", "Mission 2", "Mission 3", "Mission 4", "Mission 5", "Final Mission"};
+        f.bosses = slugboss::BossNames('X');
         f.start = [](Board &) {
             static bool added = false;
             if (!added) {
@@ -567,6 +569,7 @@ namespace {
         f.atPoint = AtPlace;
         f.vehicle = "Slug";
         f.vehicleButton = "D";
+        f.makers = 'X';
         f.asks = AsksForVehicle;
         f.callVehicle = CallVehicle;
         f.boxes = ReadBoxes;

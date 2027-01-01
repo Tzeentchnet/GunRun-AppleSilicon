@@ -187,9 +187,12 @@ void slug_crt_ask(void) {
 #ifdef SLUG_TEST
     asked = Clock::now();
 #endif
-    recomp::SlugAsk("CHANGE CRT OUTPUT?",
-        "The game will restart. On a CRT it has the original play area, and saves don't carry over between the two "
-        "play areas. Your place here is kept for when you switch back.");
+#ifndef SLUG_CRT_CHANGE_WORDS // XX has its own
+#define SLUG_CRT_CHANGE_WORDS                                                                                          \
+    "The game will restart. On a CRT it has the original play area, and saves don't carry over between the two play "   \
+    "areas. Your place here is kept for when you switch back."
+#endif
+    recomp::SlugAsk("CHANGE CRT OUTPUT?", SLUG_CRT_CHANGE_WORDS);
 }
 
 int slug_crt_restart(int menu) {

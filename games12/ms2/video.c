@@ -369,6 +369,30 @@ static struct {
 
 static int layer_tops[4];
 
+// The ship of Mission 4 is one of fifteen whole maps in a row (its bow pulls back as the big gun comes up). The margin
+// takes the one its columns in the picture show, not the first map and not cells kept from another.
+#define HULL 0x260704
+static int hull_state;
+
+static void hull_find(const EdgeMap *p) {
+    int best = 0;
+    for (int k = 0; k < 15; k++) {
+        int hits = 0;
+        for (int c = 0; c < 20; c++) {
+            int n = 65 + c, t = lspc_vram[0x8200 + n], h = t & 63;
+            int start = ((512 - (t >> 7) - p->y + 8) & 511) / 16;
+            for (int a = 0; a < h && a < 13; a++) {
+                int row = (start + a) & 31;
+                if (row < 13) hits += ms2_word(HULL + 0x410 * k + 4 * (13 * c + row)) == lspc_vram[64 * n + 2 * a];
+            }
+        }
+        if (hits > best) {
+            best = hits;
+            hull_state = 0x410 * k;
+        }
+    }
+}
+
 static int layer_missing(const MS2MapInfo *m, int x) {
     for (int j = 0; j < 32; j++) {
         int world = ext_world_column(j, (j * 16 + x) & 511, x), sx = ((x + 16 * world + 128) & 511) - 128;
@@ -456,7 +480,13 @@ static void edge_prepare(void) {
         }
         p->live_ring = 0;
         int predicted = m.previous_x;
-        int top = 512 - m.previous_y - 16 * (m.bottom_row + 1);
+        int top = 512 - m.previous_y - 16 * (m.bottom_row + 1), wrap = 0;
+        // The tomb's wall goes round and round behind the tower, on above its map: rows 0 to 15 are rows 16 to 31 again
+        // (as in Metal Slug X).
+        if (m.descriptor == 0xc7a66 && m.map == 0x237970 && top > 16) wrap = 16 - ((16 - top) & 255) - top;
+        top += wrap;
+        // The forests of Mission 6 come a row lower than their scroll says for their first two pictures.
+        const int steep = m.descriptor == 0xc7a5a || m.map == 0x2749f4 || m.map == 0x2753f4;
         int retry = 0, hits, checks, cols, dx[32], dy[32];
     again:
         hits = checks = cols = 0;
@@ -476,7 +506,7 @@ static void edge_prepare(void) {
             // before voting.
             int ok = 0, test = 0, shift = adjust < 0 ? -1 : 1;
             int best_hits = -1, best_test = 0, best_shift = 0;
-            for (int candidate = 0; candidate <= (m.descriptor == 0xc7a5a ? 2 : (abs(adjust) >= 5)); candidate++) {
+            for (int candidate = 0; candidate <= (steep ? 2 : (abs(adjust) >= 5)); candidate++) {
                 ok = 0;
                 test = 0;
                 int offset = candidate == 2 ? -shift : candidate * shift;
@@ -517,11 +547,12 @@ static void edge_prepare(void) {
         }
         if (!fits) {
             if (!retry++ && ring_moved(k, &m, &predicted, &top)) goto again;
-            if (m.map == STREET4 && ring_moved(k, &m, &fx, &fy)) {
+            // The ship shot to pieces: fewer and fewer of its cells are the map's. It goes on from its last place.
+            if ((m.map == STREET4 || hull) && ring_moved(k, &m, &fx, &fy)) {
                 p->x = fx;
                 p->y = fy;
                 fits = 2;
-                fall_enter(p, &m, falling);
+                if (!hull) fall_enter(p, &m, falling);
             }
         }
         if (!fits) {
@@ -538,10 +569,11 @@ static void edge_prepare(void) {
         p->fit_at = ng_frame_start;
         // The map still matches on the first frames of the stamping. The margin changes with the picture.
         if (fits == 1 && m.map == STREET4 && same && fall_columns(p, &m) >= 3) fall_enter(p, &m, falling);
-        layer_tops[k] = 512 - m.previous_y - 16 * (m.bottom_row + 1);
+        layer_tops[k] = 512 - m.previous_y - 16 * (m.bottom_row + 1) + wrap;
         ext_begin(&p->layer, m.map, m.ring, m.base_column, p->x, p->y, 128, ng_frame_start, NG_CLOCKS_PER_FRAME);
         p->m = m;
         slot_for[m.ring] = k + 1;
+        if (hull) hull_find(p);
         // Cache the actual game tiles while visible, including damage states.
         for (int j = 0; j < 32; j++) {
             int n = m.ring + j, t = lspc_vram[0x8200 + n], sx = ms2_x(n);
@@ -770,9 +802,11 @@ static void edge_draw(EdgeMap *p, int line, uint32_t *pixels) {
             } else {
                 unsigned a = col < 0 ? city_cell(&p->m, world, r) : p->m.map + 4 * (col * p->m.height + r);
                 if (!a) continue;
+                int ship = p->m.map == HULL && p->m.ring == 65;
+                if (ship) a += hull_state;
                 tile = ms2_word(a);
                 attr = ms2_word(a + 2);
-                const ExtCell *saved = ext_read(&p->layer, world, r);
+                const ExtCell *saved = ship ? NULL : ext_read(&p->layer, world, r);
                 if (saved) {
                     tile = saved->tile;
                     attr = saved->attr;

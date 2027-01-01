@@ -1,6 +1,9 @@
 #include "metalslugxx_attack.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -15,12 +18,16 @@
 
 #include "../attack/hud.h"
 #include "../attack/slug_attack.h"
+#include "../attack/slug_boss_late.h"
 #include "metalslugxx_settings.h"
 
 REXCVAR_DECLARE(bool, rapid_fire);
+REXCVAR_DECLARE(bool, boss_health);
 REXCVAR_DECLARE(int32_t, play_area);
 REXCVAR_DEFINE_BOOL(score_attack, false, "Options", "Score attack: the next game is a run for the best score");
 REXCVAR_DEFINE_BOOL(speedrun, false, "Options", "Speedrun: the next game is a run against the clock");
+REXCVAR_DEFINE_BOOL(boss_rush, false, "Options", "Boss Rush: the next game is the missions' bosses against the clock");
+REXCVAR_DEFINE_INT32(boss_rush_mission, 0, "Options", "Boss Rush: against this mission's boss alone (0: all)").range(0, 7);
 REXCVAR_DECLARE(int32_t, start_difficulty);
 REXCVAR_DECLARE(int32_t, lives);
 
@@ -63,6 +70,25 @@ std::mutex g_clock_lock;
 std::string g_clock;
 uint32_t g_clock_colour = 0;
 
+// Boss health bar (slug_boss_late.h)
+slugboss::Look g_boss;
+void BossStep(const uint8_t* m) {
+  static slugboss::LateFight fight;
+  slugboss::Look now;
+  if (slugattack::BossBar(REXCVAR_GET(boss_health)) && m[kKind] == 1 && !R32(m, kReplay))
+    now = fight.Step(slugboss::kXx, m[0x82D29B77] + 1, 255, false, [m](int i, uint32_t& step, int& left) {
+      const uint32_t o = 0x82D7D6A0 + uint32_t(i) * 196;
+      step = R32(m, o + 8);
+      left = int16_t(R32(m, o + 140) >> 16);
+    });
+  else
+    fight.Lost();
+  if (static const bool log = std::getenv("MSXX_LIFE"); log && (now.fight != g_boss.fight || now.full != g_boss.full))
+    std::printf("LIFE BAR %u mission %d %s %d of %d\n", R32(m, kSteps), m[0x82D29B77] + 1, now.fight ? "on" : "off", now.health, now.full);
+  std::lock_guard lock(g_clock_lock);
+  g_boss = now;
+}
+
 // The clock of a Speedrun (slug_timer.h): what this moment is
 slugtimer::Look LookAt(const uint8_t* m) {
   constexpr uint32_t kMission = 0x82D29B77, kPlayer = 0x82BD3E58;
@@ -78,6 +104,25 @@ slugtimer::Look LookAt(const uint8_t* m) {
   for (uint32_t o = 0x82D7D6A0; m[kMission] == 6 && !look.beaten && o < 0x82D7D6A0 + 255 * 196; o += 196)
     look.beaten = R32(m, o + 8) == 0x823BCC40 && m[o + 37] & 0x80 && int16_t(R32(m, o + 140) >> 16) <= 0;
   return look;
+}
+
+// Tests: everything with 40 hit points or more, a line whenever it is new, loses some or goes
+void LifeLog(const uint8_t* m) {
+  static std::map<uint32_t, std::pair<uint32_t, int>> was;
+  for (uint32_t o = 0x82D7D6A0; o < 0x82D7D6A0 + 255 * 196; o += 196) {
+    const uint32_t name = R32(m, o + 8) ? 1 + R32(m, o + 8) / 0x4000 : 0;  // (what it is: about where its steps are)
+    const int life = int16_t(R32(m, o + 140) >> 16);
+    const auto w = was.find(o);
+    const bool known = w != was.end() && w->second.first == name;
+    if (!name || (!known && life < 40 && life >= -1)) {
+      if (w != was.end()) std::printf("LIFE %u %08X gone at %d\n", R32(m, kSteps), o, w->second.second), was.erase(w);
+      continue;
+    }
+    if (known && w->second.second == life) continue;
+    std::printf("LIFE %u mission %d %08X kind %08X step %08X life %d flags %02X parent %08X\n", R32(m, kSteps), m[0x82D29B77] + 1, o, name, R32(m, o + 8), life, m[o + 37], R32(m, o + 4));
+    was[o] = {name, life};
+  }
+  std::fflush(stdout);
 }
 
 void Show(const std::string& words) {
@@ -96,11 +141,12 @@ void Show(const std::string& words) {
 void StartAttack(std::function<void(std::function<void()>)> ui, rex::ui::ImGuiDrawer* drawer) {
   g_ui = std::move(ui);
   g_drawer = drawer;
-  const bool timed = REXCVAR_GET(speedrun);
-  if (!REXCVAR_GET(score_attack) && !timed) return;
+  const int run = REXCVAR_GET(boss_rush) ? slugattack::kBossRush + REXCVAR_GET(boss_rush_mission) : REXCVAR_GET(speedrun) ? slugattack::kSpeedrun : REXCVAR_GET(score_attack) ? slugattack::kScoreRun : -1;
+  if (run < 0) return;
   _putenv_s("SLUG_ATTACK_KIND", config().shape == kShape43 ? "area=original shape=4:3" : (std::string(REXCVAR_GET(play_area) == 1 ? "area=original" : "area=full") + (config().shape == kShape1610 ? " shape=16:10" : " shape=16:9")).c_str());
   g_soldier_known = g_left = false;
-  slugattack::Begin(".", timed);
+  const int one = std::max(run - slugattack::kBossRush, 0);  // the boss's mission
+  slugattack::Begin(".", run, one ? slugboss::BossNames(slugboss::kXx)[one - 1] : "");
   const int level = REXCVAR_GET(start_difficulty), lives = REXCVAR_GET(lives);
   slugattack::Rules(level == 1 ? "Beginner" : level == 2 ? "Hard" : "Normal", lives ? std::to_string(lives) : "The game's");
   g_sign = std::make_unique<Sign>(g_drawer);  // now: made during the very first picture, the window's and the drawing thread wait for each other
@@ -110,6 +156,8 @@ void EndAttack() {
   g_sign.reset();
 }
 void AttackStep(const uint8_t* m) {
+  if (static const bool log = std::getenv("MSXX_LIFE"); log) LifeLog(m);
+  BossStep(m);
   if (!slugattack::On()) return;
   const int kind = m[kKind], one = m[kStatus1];
   const bool replay = m[kReplay] || m[kReplay + 1] || m[kReplay + 2] || m[kReplay + 3];
@@ -117,6 +165,7 @@ void AttackStep(const uint8_t* m) {
   if (kind != 1) g_two = false;
   if (slugattack::Timed()) {
     slugattack::Time(R32(m, kSteps), LookAt(m), 30);
+    slugattack::Fights(R32(m, kSteps), LookAt(m), BossNow(), m[0x82D29B77] + 1, 7, 30);
     std::lock_guard lock(g_clock_lock);
     g_clock = slugattack::Clock(), g_clock_colour = slugattack::ClockColor();
   }
@@ -143,11 +192,17 @@ void AttackStep(const uint8_t* m) {
   }
   const auto hold = slugattack::Held();
   rex::options::pads_off = (hold.start || hold.all ? 1 : 0) | 2;
-  Show(slugattack::Over() ? std::string() : g_two ? slugattack::Timed() ? "A SPEEDRUN IS FOR ONE PLAYER" : "SCORE ATTACK IS FOR ONE PLAYER" : slugattack::Readout());
+  Show(slugattack::Over() ? std::string() : g_two ? slugattack::Rush() ? "A BOSS RUSH IS FOR ONE PLAYER" : slugattack::Timed() ? "A SPEEDRUN IS FOR ONE PLAYER" : "SCORE ATTACK IS FOR ONE PLAYER" : slugattack::Readout());
 }
 void AttackLeft() { g_left = true; }
 bool AttackOn() { return slugattack::On(); }
 bool AttackTimed() { return slugattack::Timed(); }
+bool AttackRush() { return slugattack::Rush(); }
+int AttackOnly() { return slugattack::Only(); }
+slugboss::Look BossNow() {
+  std::lock_guard lock(g_clock_lock);
+  return g_boss;
+}
 std::string AttackClock(uint32_t& colour) {
   std::lock_guard lock(g_clock_lock);
   colour = g_clock_colour;

@@ -9,10 +9,10 @@ namespace six {
 inline std::vector<recomp::FeatureInfo> Settings(const std::vector<recomp::FeatureInfo> &others) {
     const unsigned flags = recomp::kFeatureLauncher;
     std::vector<recomp::FeatureInfo> all;
-    for (const char *name : {"shape", "area", "picture", "difficulty", "lives", "volume", "continues", "play_time",
+    for (const char *name : {"shape", "area", "picture", "difficulty", "lives", "volume", "music_volume", "effects_volume", "continues", "play_time",
              "coins", "blood", "demo_sound", "show_credits", "game_language", "boot", "integer_scale", "pause_unfocused", "autosave", "esc_quits",
-             "mute_unfocused", "rapid_fire", "hdr", "shader", "vsync", "late_reading", "early_frame", "input_lag",
-             "crt_output", "crt_monitor", "crt_display"})
+             "mute_unfocused", "custom_soundtrack", "rapid_fire", "hdr", "shader", "vsync", "late_reading", "early_frame", "input_lag",
+             "crt_output", "crt_monitor", "crt_display", "boss_health"})
         for (const recomp::FeatureInfo &setting : others)
             if (setting.name == name) all.push_back(setting);
     all.push_back({"black_bars", "Display", "Arcade black bars",
@@ -68,7 +68,7 @@ inline std::vector<recomp::FeatureInfo> Settings(const std::vector<recomp::Featu
                 "Shows the input lag at the bottom of the picture: the total, how many frames the game takes to react, "
                 "and how long this program takes. Your screen adds a little on top of that.";
         if (setting.name == "rapid_fire")
-            setting.description = "Hold the shoot button to keep firing. Slugs stay as they are.";
+            setting.description = "Hold the shoot button to keep firing.";
     }
     return all;
 }
@@ -127,6 +127,7 @@ inline int Run(const std::string &id, const fs::path &engine, const fs::path &ro
         recomp::Ini ini(folder / "settings.ini");
         ini.load();
         slug::NewButtons(id, ini);
+        slug::HotKeys(ini);
         // The launcher only saves the buttons that differ from its own defaults. Write the missing one into the file.
         for (const char *pad : {"gamepad1", "gamepad2"})
             if (!ini.has(pad, "b3")) ini.set(pad, "b3", "b");

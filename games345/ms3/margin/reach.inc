@@ -9,6 +9,7 @@
 // Original and Widescreen keep the cartridge's own limits; NEOGEOMP_REACH=0 keeps them in Extended too (recorded play
 // repeats exactly only with them).
 #include "../../margin/demo.h"
+#include "../../margin/foe.h"
 #include "bridge.h"
 
 namespace reach {
@@ -95,6 +96,7 @@ inline void mode(std::vector<uint8_t> &program, const uint8_t *ram) {
     const bool play = margin::demo::playing(ram);
     if (off && *off == '0') return;
     shots(program, pad, play);
+    foe::pad = play ? pad : 0;
     if (!known || wide == play) return;
     for (int i = 0; i < kRects; i++) rect(program, i, play ? 15 - pad : kLeft, play ? 305 + pad : kRight);
     std::copy(lifts[play].begin(), lifts[play].end(), program.begin() + kLifts);

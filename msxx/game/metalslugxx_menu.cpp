@@ -3,6 +3,7 @@
 // open. The window's thread only shows the finished picture and hands over the mouse.
 // Settings changed here (or in the launcher) are kept in options.txt in the player's folder: name = value, one a line.
 // A setting given on the command line goes before the file's.
+#include "slug_crt.h"
 #include "metalslugxx_menu.h"
 
 #include <windows.h>
@@ -32,6 +33,7 @@
 #include "metalslugxx_pads.h"
 #include "metalslugxx_attack.h"
 #include "../attack/slug_attack.h"
+#include "../attack/slug_boss_late.h"
 #include "metalslugxx_extras.h"
 #include "metalslugxx_capture.h"
 #include "metalslugxx_rows.h"
@@ -42,8 +44,9 @@
 REXCVAR_DEFINE_INT32(resume_countdown, 0, "Options", "Countdown after the menu, in seconds").range(0, 5);
 
 namespace rex::ui { std::string HdrTrouble(); bool HdrShown(); }  // (d3d12_hdr.h)
-namespace recomp { void MenuUsesPad(bool pad); }  // (menu.cpp)
+namespace recomp { void MenuUsesPad(bool pad, bool select); }  // (menu.cpp)
 namespace neogecomp { void DrawMenuBesideOf(const recomp::Menu& menu, uint32_t* pixels, int width, int height); }  // (metalslugxx_shade.cpp)
+const char* msxx_makers_open();  // metalslugxx_own.cpp
 namespace metalslugxx {
 namespace {
 using recomp::MenuRow;
@@ -51,7 +54,8 @@ using recomp::MenuRow;
 MenuHost g_host;
 int g_shape_next = kShape169;      // Screen shape for the next start (metalslugxx.ini)
 std::atomic<bool> g_open{false};   // read by the window's thread
-std::atomic<int> g_again{0};       // 1 start again, 2 start again for a Score attack, 3 at the soldier select, 4 for a Speedrun
+int g_makers = -1;  // "Open debug menu" among the commands
+std::atomic<int> g_again{0};       // 1 start again, 2 start again for a Score attack, 3 at the soldier select, 4 for a Speedrun, 5 for a Boss Rush, 6 on for one against Mission 1's boss, 2's ...
 bool g_box = false;                // the box at the end of a Score attack instead of the menu
 std::map<std::string, std::string> g_kept;  // options.txt, with lines that are not ours
 
@@ -106,7 +110,7 @@ void Set(size_t i, int value) {
   if (wide) g_shape_next = ShapeOf(v, g_shape_next);  // for the next start; in metalslugxx.ini too
   else rex::cvar::SetFlagByName(r.setting, v);
   if (!std::strcmp(r.setting, "fullscreen") && g_host.fullscreen) g_host.fullscreen(v == "true");
-  for (const char* over : {"fps_counter", "input_lag", "input_display"}) if (!std::strcmp(r.setting, over) && g_host.fps_counter) g_host.fps_counter(value != 0);
+  for (const char* over : {"fps_counter", "input_lag", "input_display", "boss_health"}) if (!std::strcmp(r.setting, over) && g_host.fps_counter) g_host.fps_counter(value != 0);
   if (value || wide) g_kept[r.setting] = v; else g_kept.erase(r.setting);
   Keep();
 }
@@ -181,20 +185,26 @@ void Configure(bool opening = true) {
       {"Controls", "Set up buttons", "Shows a picture of the controls. Press the button you want for each one as it lights up, then try them out. Start "
                                      "keeps them. The launcher's Controllers page has the same buttons. They count instead of the game's own Controls page."},
       {"Controls", "Reset buttons", "Puts every key and gamepad button back to the default, for both players. Press it twice."},
-      {"Training", "Frame advance", "Pauses the game. Press O for the next picture, or P to play on."},
+      {"Training", "Frame advance", "Lets you study the game one picture at a time. This pauses it. Then O goes on to the next picture, and P plays on, unless you changed those hotkeys."},
       {"Training", "Start there", "Starts a new game right now, at the place picked in Mission and Start from, after the soldier select. You'll leave the game you're in."}};
   c.commands.insert(c.commands.begin() + 5, {"Game", SLUG_RUN_TITLE, SLUG_RUN_WORDS});  // (below Score attack)
+  c.commands.push_back({SLUG_RUSH_TITLE, SLUG_RUSH_ALL, SLUG_RUSH_WORDS});
+  for (const std::string& boss : slugboss::BossNames(slugboss::kXx)) c.commands.push_back({SLUG_RUSH_TITLE, boss, SLUG_RUSH_ONE_WORDS});
+  g_makers = int(c.commands.size());
+  c.commands.push_back({"Debug", "Open debug menu", "Works during a mission. A chooses, B goes back. The first row closes it."});
   c.value = [](size_t i) { return Now(i); };
   c.setValue = [](size_t i, int v) { Set(i, v); };
   c.defaultValue = [](size_t) { return 0; };
   for (const char* p : {"Game", "Display", "Audio", "Controls", "System", "Training", "Cheats"}) c.pages.push_back({p, "", "", true, {MenuRow::ResetPage}});
+  c.pages.push_back({SLUG_RUSH_TITLE, "Game", SLUG_RUSH_PAGE_WORDS, false});
   c.pages.push_back({"Hit boxes", "Training", "What can hit what.", false, {MenuRow::ResetPage}});
+  c.pages.push_back({"Debug", "Training", "The makers' own tools for testing the game.", false, {MenuRow::ResetPage}});
   c.pages.push_back({"HDR settings", "Display", "How bright and strong the HDR picture is.", false, {MenuRow::ResetPage}});
   // The rows' order on a page, by name; those not named come after them, and Reset all is last, below a line
   for (recomp::MenuPage& p : c.pages) {
     p.resetLast = true;
     if (p.name == "Training") p.order = {"Mission", "Start from", "Start there", "Frame advance", "Fast forward",
-                                         "Fast forward speed", "Sound while fast forwarding", "Input display", "Hit boxes"};
+                                         "Fast forward speed", "Sound while fast forwarding", "Input display", "Debug", "Hit boxes"};
   }
   c.pages.push_back({"Video", "", "", true});
   c.pages.back().order = {CaptureRecording() ? "Stop the video" : "Record video", "Take a screenshot", "Instant replay", "Save the replay", "Open the folder"};
@@ -266,7 +276,7 @@ unsigned Held(bool* opener) {
   }
   *opener |= !rex::options::away && PadsChord();
   if (keys) pad_was = false, rex::options::device = 0; else if (pads) pad_was = true;
-  recomp::MenuUsesPad(pad_was);
+  recomp::MenuUsesPad(pad_was, PadsSelect());
   return keys | pads;
 }
 
@@ -302,12 +312,60 @@ bool OpenMenu() {
 }
 }  // namespace
 
+// On a CRT (slug_crt.h). The window's thread and the menu's both speak to the program that switches the screen.
+std::mutex g_crt;
+std::atomic<bool> g_crt_lost{false};
+bool g_crt_left = false;
+
+// Another window is in front: the desktop has its own picture back until the game is in front again.
+void CrtFocus(void* window, bool here) {
+  if (!slug_crt_on() || rex::options::closing) return;
+#ifdef _WIN32
+  const HWND w = static_cast<HWND>(window);
+  if (!here && !g_crt_left) {
+    g_crt_left = true;
+    ShowWindow(w, SW_MINIMIZE);
+    std::lock_guard lock(g_crt);
+    slug_crt_away();
+  } else if (here && g_crt_left) {
+    g_crt_left = false;
+    std::lock_guard lock(g_crt);
+    if (!slug_crt_back()) {
+      g_crt_lost = true;
+      return;
+    }
+    int x, y, wide, high;
+    slug_crt_screen(&x, &y, &wide, &high);
+    ShowWindow(w, SW_RESTORE);
+    SetWindowPos(w, HWND_TOP, x, y, wide, high, SWP_FRAMECHANGED);
+  }
+#else
+  (void)window;
+#endif
+}
+
+bool CrtStep() {  // true: the game is about to start again
+  std::unique_lock lock(g_crt, std::try_to_lock);
+  if (!lock) return false;
+  if (!g_open && slug_crt_asks()) {
+    if (!OpenMenu()) return false;
+    slug_crt_ask();
+  }
+  if (!g_crt_lost && !slug_crt_restart(g_open)) return false;
+  g_again = 1;
+  g_host.close();
+  return true;
+}
+
 bool MenuStep() {
   using Clock = std::chrono::steady_clock;
   static Clock::time_point next{};
   static bool opener_was = true, leaving = false, keyboard = true;
   static recomp::MenuRepeat repeat;
   if (!g_host.runtime || rex::options::closing) return false;
+  if (CrtStep()) return false;
+  static bool away = false;
+  if (std::exchange(away, rex::options::away || SetupOpen()) && !rex::options::away && !SetupOpen() && ButtonsAgain(g_kept)) Keep();
   if (!g_open && !leaving && Clock::now() < next) return false;
   const bool open = g_open;
   if (open && Clock::now() < next) return true;
@@ -350,7 +408,7 @@ bool MenuStep() {
       if (at && !answer) answer = AttackButtons(1u << (at - "udlrc")), AttackButtons(0);
     }
     if (answer) {
-      g_again = answer != 1 ? 1 : AttackTimed() ? 4 : 2;
+      g_again = answer != 1 ? 1 : AttackRush() ? 5 + AttackOnly() : AttackTimed() ? 4 : 2;
       REXLOG_INFO("score attack: {}", answer == 1 ? "play again" : "back to the title");
       g_host.close();
     }
@@ -368,6 +426,7 @@ bool MenuStep() {
         SetupMouse(m.what != recomp::MenuMouse::Move, m.what == recomp::MenuMouse::Back, m.x, m.y);
     if (!SetupStep(g_kept)) {
       Keep();
+      g_menu.Note(SetupChanged() ? "Your buttons are set." : "Your buttons are as they were.");
       repeat = {};
       repeat.m_held = held;
     }
@@ -407,11 +466,19 @@ bool MenuStep() {
       }
       if (chosen.id == 8) StartAdvance();
       if (chosen.id == 9) g_again = 3, g_host.close();
+      if (int(chosen.id) == g_makers) {
+        if (const char* no = msxx_makers_open()) {
+          g_menu.Note(no);
+          Paint();
+          return true;
+        }
+      }
       if (chosen.id == 0) CaptureVideo();
       if (chosen.id == 1) CaptureLast();
       if (chosen.id == 2) CaptureShot();
       if (chosen.id == 4) g_again = 2, g_host.close();
       if (chosen.id == 5) g_again = 4, g_host.close();
+      if (chosen.id >= 10 && int(chosen.id) != g_makers) g_again = 5 + chosen.id - 10, g_host.close();
       if (chosen.id == 3) CaptureFolder(); else g_menu.Close();
       break;
     case recomp::Menu::Chosen::Reset: g_again = 1; g_host.close(); break;
@@ -468,6 +535,8 @@ void LoadOptions() {
   if (const char* begin = std::getenv("MSXX_BEGIN"); begin && *begin == '1') rex::cvar::SetFlagByName("to_select", "true");
   if (const char* attack = std::getenv("MSXX_ATTACK")) rex::cvar::SetFlagByName("score_attack", attack);
   if (const char* run = std::getenv("MSXX_SPEEDRUN")) rex::cvar::SetFlagByName("speedrun", run);
+  if (const char* rush = std::getenv("MSXX_BOSSRUSH")) rex::cvar::SetFlagByName("boss_rush", rush);
+  if (const char* one = std::getenv("MSXX_BOSS")) rex::cvar::SetFlagByName("boss_rush_mission", one);
   g_kept = ReadOptionsFile("options.txt");
   if (const auto fill = g_kept.find("present_letterbox"); fill != g_kept.end() && fill->second == "false") g_kept.erase("present_integer_lines");  // never both
   ReadPads(g_kept);
@@ -488,11 +557,14 @@ void LoadOptions() {
 void StartAgain() {
   if (!g_again) return;
   if (const char* file = std::getenv("MSXX_AGAIN_FILE"); file && *file) {
-    std::ofstream(file, std::ios::trunc) << (g_again == 2 ? "attack\n" : g_again == 4 ? "speedrun\n" : g_again == 3 ? "begin\n" : "again\n");
+    if (g_again > 5) return void(std::ofstream(file, std::ios::trunc) << "bossrush" << g_again - 5 << "\n");
+    std::ofstream(file, std::ios::trunc) << (g_again == 2 ? "attack\n" : g_again == 4 ? "speedrun\n" : g_again == 5 ? "bossrush\n" : g_again == 3 ? "begin\n" : "again\n");
     return;
   }
   SetEnvironmentVariableA("MSXX_BEGIN", g_again == 3 ? "1" : "0");
   SetEnvironmentVariableA("MSXX_SPEEDRUN", g_again == 4 ? "true" : "false");
+  SetEnvironmentVariableA("MSXX_BOSSRUSH", g_again >= 5 ? "true" : "false");
+  SetEnvironmentVariableA("MSXX_BOSS", std::to_string(std::max(g_again - 5, 0)).c_str());
   SetEnvironmentVariableA("MSXX_ATTACK", g_again == 2 ? "true" : "false");  // goes before the command line's
   SetEnvironmentVariableA("MSXX_WAIT", std::to_string(GetCurrentProcessId()).c_str());
   STARTUPINFOW start{sizeof start};

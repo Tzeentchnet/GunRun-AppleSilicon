@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "font8x8_basic.h"
+#include "steam_pad.h"
 #include "../shared/slug_winsize.h"
 #include "../shared/slug_crt.h"
 
@@ -39,6 +40,8 @@ static int s_reset;
 void lag_lost(void);
 static int slug_key_taken(SDL_Scancode k);
 static int slug_key_bound(SDL_Scancode k);
+static int slug_hot(int bind, SDL_Scancode k);
+static int slug_hot_held(int bind, const Uint8 *k);
 static void slug_blit(const uint32_t *px, int w, int h, SDL_Rect dst, int blend);
 static int s_overlay;
 static int t_chord(void);
@@ -443,7 +446,7 @@ static void pads_ready(void) {
     static int ready;
     if (ready) return;
     ready = 1;
-    const char *e = getenv("SLUG_PADS"), *usual = "dpup dpdown dpleft dpright x a b y start back ";
+    const char *e = getenv("SLUG_PADS"), *usual = "dpup dpdown dpleft dpright x a b y start none ";
     char t[600];
     snprintf(t, sizeof t, "%s%s", e ? e : usual, e ? "" : usual);
     int n = 0;
@@ -609,8 +612,8 @@ static void read_keys(ng_input_t *in) {
     in->p2 = one_way(1, in->p2);
     in->coin1 = (k[SDL_SCANCODE_5] && !key_plays(SDL_SCANCODE_5)) || in->select1;
     in->coin2 = (k[SDL_SCANCODE_6] && !key_plays(SDL_SCANCODE_6)) || in->select2;
-    in->service = k[SDL_SCANCODE_9] && !key_plays(SDL_SCANCODE_9);
-    in->test = k[SDL_SCANCODE_F2] && !key_plays(SDL_SCANCODE_F2);
+    in->service = slug_hot_held(SLUG_BIND_SERVICE, k);
+    in->test = slug_hot_held(SLUG_BIND_TEST, k);
     if (s_pulse_coin) {
         s_pulse_coin--;
         in->coin1 = 1;
@@ -1464,10 +1467,12 @@ static int menu(const uint32_t *game) {
                 pad |= SDL_GameControllerGetButton(s_pad[p], b);
         slug_menu_pad(pad);
     }
+    int was_free = slug_buttons_free();
     while (open) {
         SDL_Event e;
         int did = SM_NONE, panel = slug_buttons_open();
         while (did == SM_NONE && SDL_PollEvent(&e)) {
+            if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) slug_buttons_again();
             if (e.type == SDL_QUIT) {
                 now_write();
                 settings_save();
@@ -1501,7 +1506,8 @@ static int menu(const uint32_t *game) {
                         ((e.cbutton.button == SDL_CONTROLLER_BUTTON_START &&
                              slug_pad_down(e.cbutton.which + 1, SDL_CONTROLLER_BUTTON_BACK)) ||
                             (e.cbutton.button == SDL_CONTROLLER_BUTTON_BACK &&
-                                slug_pad_down(e.cbutton.which + 1, SDL_CONTROLLER_BUTTON_START))))))
+                                (slug_buttons_select(slug_pad_player(e.cbutton.which + 1)) ||
+                                    slug_pad_down(e.cbutton.which + 1, SDL_CONTROLLER_BUTTON_START)))))))
                 did = SM_CLOSED;
             if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEWHEEL) {
                 int mx, my, ww, wh;
@@ -1524,6 +1530,16 @@ static int menu(const uint32_t *game) {
         if (did == SM_NONE) did = panel || slug_buttons_open() ? slug_menu_rest(down) : slug_menu_held(down);
         if (down || down != was) redraw = 1;
         was = down;
+        // Free play switched off: the coins need a button.
+        const int free_now = slug_buttons_free();
+        if (was_free && !free_now && did == SM_NONE) {
+            for (int p = 0; p < 2; p++)
+                if (s_pad[p] && !strcmp(slug_pad_get(p, K_SELECT), "none")) {
+                    slug_buttons_coin();
+                    break;
+                }
+        }
+        was_free = free_now;
         switch (did) {
         case SM_CLOSED:
             open = 0;
@@ -1736,16 +1752,16 @@ void slug_window_shot(void) {
 void slug_window_folder(const char *path) { SDL_OpenURL(path); }
 
 static void capture_event(const SDL_Event *e, const uint32_t *fb) {
-    if (e->type == SDL_KEYDOWN && !e->key.repeat && !key_plays(e->key.keysym.scancode)) {
+    if (e->type == SDL_KEYDOWN && !e->key.repeat) {
         const int alt = (e->key.keysym.mod & KMOD_ALT) != 0, shift = (e->key.keysym.mod & KMOD_SHIFT) != 0;
-        if (e->key.keysym.scancode == SDL_SCANCODE_F12) {
+        if (slug_hot(SLUG_BIND_SHOT, e->key.keysym.scancode)) {
             if (alt && shift)
                 cap_last();
             else if (alt)
                 cap_video();
             else if (!shift && !(e->key.keysym.mod & KMOD_CTRL))
                 cap12_shot(fb);
-        } else if (e->key.keysym.scancode == SDL_SCANCODE_F8) {
+        } else if (slug_hot(SLUG_BIND_RECORD, e->key.keysym.scancode)) {
             if (shift)
                 cap12_play();
             else
@@ -1892,6 +1908,7 @@ bool window_frame(const uint32_t *fb, ng_input_t *in) {
     unsigned state = 0;
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
+        if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) slug_buttons_again();
         lag_heard(&e);
         pointer_heard(&e);
         if (e.type == SDL_QUIT) return false;

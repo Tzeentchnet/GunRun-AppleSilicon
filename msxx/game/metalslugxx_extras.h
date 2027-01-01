@@ -9,6 +9,7 @@ namespace metalslugxx {
 void ExtrasSwap(uint32_t swaps);      // every picture
 void ExtrasRead();                    // the game reads the buttons for a step
 bool FastForward();                   // held now
+bool Advancing();
 void StartAdvance();                  // Frame advance: the game stands still, O one picture more, P goes on
 bool AdvanceHolds(bool& one);         // true: it stands still; one: a picture more now
 void StartCountdown(int seconds);     // the menu was closed

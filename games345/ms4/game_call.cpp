@@ -7,6 +7,7 @@
 #include "../../../runtime/native68k.h"
 #include "../../../runtime/runngun.h"
 #include "songs.h"
+#include "../../shared/slug_boss_neo.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -455,6 +456,7 @@ namespace {
     runngun::Facts Facts() {
         runngun::Facts f;
         f.stages = {"Mission 1", "Mission 2", "Mission 3", "Mission 4", "Mission 5", "Final Mission"};
+        f.bosses = slugboss::BossNames('4');
         f.start = [](Board &) {
             static bool added = false;
             if (!added) {
@@ -477,11 +479,12 @@ namespace {
         f.atPoint = AtPlace;
         f.unseenTo = UnseenTo;
         f.weapons = {"Shotgun", "Rocket Launcher", "Flame Shot", "Heavy Machine Gun", "Laser Gun", "Enemy Chaser",
-                     "Iron Lizard", "Drop Shot", "Super Grenade", "Thunder Cloud", "Dual Machine Gun"};
+                     "Iron Lizard", "Drop Shot", "Super Grenade", "Thunder Cloud", "Two Machine Guns"};
         f.infiniteAmmo = InfiniteAmmo;
         f.infiniteHealth = InfiniteArmour;
         f.vehicle = "Slug";
         f.vehicleButton = "D";
+        f.makers = '4';
         f.asks = AsksForVehicle;
         f.callVehicle = CallVehicle;
         f.invincible = Invincible;

@@ -13,6 +13,7 @@
 #include "../../margin/shots.h"
 #include "../../margin/early.h"
 #include "../../margin/demo.h"
+#include "../../margin/foe.h"
 
 namespace margin::reach {
 constexpr auto &limits = game.limits;
@@ -50,6 +51,7 @@ inline void mode(std::vector<uint8_t> &program, const uint8_t *ram) {
     margin::early::set(play ? pad : 0);
     demo::choose(program, ram, play);
     shots::frame(program, play ? pad : 0);
+    foe::pad = play ? pad : 0;
     if (!known || wide == play) return;
     const int l = play ? 15 - pad : kLeft, r = play ? 305 + pad : kRight;
     for (int i = 0; i < kRects; i++) rect(program, kTable + 8 * i, l, r);

@@ -11,7 +11,7 @@
         "and hands you the controls when it ends. You can change these buttons on the launcher's Controllers page.",
         0, {}},
     {"rewind", "Training mode", "Rewind",
-        "Hold R or the left trigger to run the game backwards, up to about a minute. Let go and you play on from "
+        "Hold R or the left trigger to run the game backwards, up to 90 seconds. Let go and you play on from "
         "there.",
         0, {}},
     {"rewind_countdown", "Training mode", "Countdown after rewind",
