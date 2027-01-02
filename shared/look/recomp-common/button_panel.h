@@ -145,6 +145,23 @@ public:
         if (ev.type == SDL_EVENT_MOUSE_MOTION || ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             return Mouse(ev, window, place);
         }
+        // On a phone the keys are the touch controls', which keep theirs: only gamepads are set up. Android's Back is
+        // Backspace (GameMenu.java), and a finger down is a click
+        static const bool phone = getenv("SLUG_PHONE") != nullptr;
+        if (phone && ev.type == SDL_EVENT_KEY_DOWN) {
+            const bool back = ev.key.scancode == SDL_SCANCODE_BACKSPACE || ev.key.scancode == SDL_SCANCODE_ESCAPE;
+            return back && !ev.key.repeat ? Leave() : Result::Open;
+        }
+        if (phone && ev.type == SDL_EVENT_FINGER_DOWN && window) {
+            int w = 0, h = 0;
+            SDL_GetWindowSize(window, &w, &h);
+            SDL_Event click{};
+            click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+            click.button.button = SDL_BUTTON_LEFT;
+            click.button.x = ev.tfinger.x * static_cast<float>(w);
+            click.button.y = ev.tfinger.y * static_cast<float>(h);
+            return Mouse(click, window, place);
+        }
         PanelInput input;
         bool down = false, up = false;
         SDL_JoystickID from = 0;

@@ -45,7 +45,7 @@ options           volume, sound filter, pause when away, pads and keyboards for 
  src/audio/sdl/sdl_audio_driver.cpp                 |  94 ++++-
  src/core/CMakeLists.txt                            |  10 +-
  src/core/clock_posix.cpp                           |   6 +
- src/core/crash_posix.cpp                           | 312 +++++++++++++++++
+ src/core/crash_posix.cpp                           | 323 +++++++++++++++++
  src/core/dbg_posix.cpp                             |  12 +
  src/core/exception_handler_posix.cpp               | 121 ++++++-
  src/core/fiber_mac.cpp                             | 217 ++++++++++++
@@ -54,7 +54,7 @@ options           volume, sound filter, pause when away, pads and keyboards for 
  src/core/logging.cpp                               |  21 +-
  src/core/mapped_memory_posix.cpp                   |   9 +
  src/core/memory_mac.cpp                            | 246 +++++++++++++
- src/core/memory_posix.cpp                          | 140 ++++++--
+ src/core/memory_posix.cpp                          | 144 ++++++--
  src/core/seh_posix.cpp                             |  14 +-
  src/core/system_win.cpp                            |   5 +
  src/core/thread_mac.cpp                            |  16 +
@@ -107,10 +107,10 @@ options           volume, sound filter, pause when away, pads and keyboards for 
  src/ui/windowed_app_context_win.cpp                |  11 +-
  src/ui/windowed_app_main_mac.cpp                   |  39 +++
  src/ui/windowed_app_main_posix.cpp                 |   3 +
- thirdparty/CMakeLists.txt                          |  23 +-
+ thirdparty/CMakeLists.txt                          |  28 +-
  thirdparty/crypto/sha256.cpp                       |   3 +-
  thirdparty/renderdoc/renderdoc_app.h               |   3 +-
- 115 files changed, 4580 insertions(+), 486 deletions(-)
+ 115 files changed, 4600 insertions(+), 486 deletions(-)
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 83902e7..013bf64 100644
 --- a/CMakeLists.txt
@@ -515,7 +515,7 @@ index 69e22f5..bb0e5ff 100644
   public:
    struct ImportLibraryFn {
 diff --git a/include/rex/system/xmemory.h b/include/rex/system/xmemory.h
-index 3c3969a..8e7e516 100644
+index 3c3969a..4c2f7f0 100644
 --- a/include/rex/system/xmemory.h
 +++ b/include/rex/system/xmemory.h
 @@ -4,6 +4,7 @@
@@ -531,7 +531,7 @@ index 3c3969a..8e7e516 100644
  /// rounds down to 64KB boundaries. Linux mmap handles 4KB offsets natively.
  constexpr u32 PhysicalHostOffset([[maybe_unused]] u32 guest_addr) noexcept {
 -#if REX_PLATFORM_WIN32
-+#if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && REX_ARCH_ARM64)  // (pages, or steps of mappings, larger than 4 KB)
++#if REX_PLATFORM_WIN32 || ((REX_PLATFORM_MAC || REX_PLATFORM_GNU_LINUX) && REX_ARCH_ARM64)  // (pages, or steps of mappings, larger than 4 KB)
    return (guest_addr >= 0xE0000000u) ? 0x1000u : 0u;
  #else
    return 0u;
@@ -539,7 +539,7 @@ index 3c3969a..8e7e516 100644
    void Initialize(memory::Memory* memory, uint8_t* membase, HeapType heap_type, uint32_t heap_base,
                    uint32_t heap_size, uint32_t page_size, uint32_t host_address_offset = 0);
  
-+#if REX_PLATFORM_MAC  // (src/system/xmemory_mac.cpp; the names below are used in single lines of xmemory.cpp)
++#if REX_PLATFORM_MAC || (REX_PLATFORM_GNU_LINUX && REX_ARCH_ARM64)  // (src/system/xmemory_mac.cpp; the names below are used in single lines of xmemory.cpp)
 +  bool SharesHostPages() const;
 +  void* HostAlloc(uint8_t* address, uint32_t length, rex::memory::AllocationType type,
 +                  rex::memory::PageAccess access);
@@ -563,7 +563,7 @@ index 3c3969a..8e7e516 100644
    uint32_t GetPhysicalAddress(uint32_t address) const;
  
   protected:
-+#if REX_PLATFORM_MAC
++#if REX_PLATFORM_MAC || (REX_PLATFORM_GNU_LINUX && REX_ARCH_ARM64)
 +  rex::memory::PageAccess SystemPageAccess(uint32_t system_page) const;
 +#endif
 +
@@ -1120,7 +1120,7 @@ index 0000000..43bfe0b
 +}  // namespace ui
 +}  // namespace rex
 diff --git a/resources/templates/codegen/init_h.inja b/resources/templates/codegen/init_h.inja
-index 8449a0b..f2cfd77 100644
+index 8449a0b..37ff84c 100644
 --- a/resources/templates/codegen/init_h.inja
 +++ b/resources/templates/codegen/init_h.inja
 @@ -1,3 +1,4 @@
@@ -1154,7 +1154,7 @@ index 8449a0b..f2cfd77 100644
  //=============================================================================
  
 -#if REX_PLATFORM_WIN32
-+#if REX_PLATFORM_WIN32 || (REX_PLATFORM_MAC && REX_ARCH_ARM64)
++#if REX_PLATFORM_WIN32 || ((REX_PLATFORM_MAC || REX_PLATFORM_GNU_LINUX) && REX_ARCH_ARM64)
  #define REX_PHYS_HOST_OFFSET(addr) (((u32)(addr) >= 0xE0000000u) ? 0x1000u : 0u)
  #else
  #define REX_PHYS_HOST_OFFSET(addr) 0u
@@ -1425,10 +1425,10 @@ index 53b4462..4cd5c24 100644
    assert_zero(error);
 diff --git a/src/core/crash_posix.cpp b/src/core/crash_posix.cpp
 new file mode 100644
-index 0000000..aca94f8
+index 0000000..69ceeda
 --- /dev/null
 +++ b/src/core/crash_posix.cpp
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,323 @@
 +// What a crash on Linux leaves in the log: signal, addresses, registers and the return addresses found on the stack. Only calls that
 +// are allowed in a signal handler: no memory from the heap, no stdio, no lock.
 +// Addresses stand as MODULE+0xOFFSET. A name for them, with the program files as they were linked:
@@ -1641,8 +1641,18 @@ index 0000000..aca94f8
 +  l.Put("crash: thread ").Number(syscall(SYS_gettid)).Put(" \"").Put(name).Put("\", fiber ");
 +  if (fiber) l.Put("0x").Hex(uint64_t(fiber)).End();
 +  else l.Put("none").End();
-+#if REX_ARCH_AMD64
++#if REX_ARCH_AMD64 || (REX_PLATFORM_GNU_LINUX && REX_ARCH_ARM64)
 +  if (!context) return;
++#if REX_ARCH_ARM64
++  const auto& g = static_cast<const ucontext_t*>(context)->uc_mcontext;
++  Place(l.Put("crash: at "), uint64_t(g.pc)).End();
++  Place(l.Put("crash: called from "), uint64_t(g.regs[30])).End();
++  for (int i = 0; i < 31; ++i) {
++    l.Put(i % 4 ? "  " : "crash:   ").Put("x").Number(i).Put(" ").Hex(uint64_t(g.regs[i]), 16);
++    if (i % 4 == 3 || i == 30) l.End();
++  }
++  uint64_t at = uint64_t(g.sp) & ~uint64_t(7);
++#else
 +  const greg_t* g = static_cast<const ucontext_t*>(context)->uc_mcontext.gregs;
 +  Place(l.Put("crash: at "), uint64_t(g[REG_RIP])).Put(", error 0x").Hex(uint64_t(g[REG_ERR])).End();
 +  static constexpr struct { const char* name; int index; } kRegisters[] = {
@@ -1654,6 +1664,7 @@ index 0000000..aca94f8
 +  }
 +  // The stack: everything on it that points behind some code. Not every one is a caller: some are left from earlier calls.
 +  uint64_t at = uint64_t(g[REG_RSP]) & ~uint64_t(7);
++#endif
 +  const Region* stack = Find(at);
 +  if (stack && !stack->read && stack + 1 < g_regions + g_region_count) {  // (run over its end, into the closed page)
 +    Line().Put("crash: the stack is full").End();
@@ -2786,7 +2797,7 @@ index 0000000..11f9877
 +
 +#endif  // REX_PLATFORM_MAC
 diff --git a/src/core/memory_posix.cpp b/src/core/memory_posix.cpp
-index fce701e..db4dd04 100644
+index fce701e..3166a7f 100644
 --- a/src/core/memory_posix.cpp
 +++ b/src/core/memory_posix.cpp
 @@ -3,6 +3,7 @@
@@ -2815,7 +2826,19 @@ index fce701e..db4dd04 100644
  #include <rex/platform.h>
  #include <rex/string.h>
  
-@@ -106,6 +111,65 @@ uint32_t ToPosixProtectFlags(PageAccess access) {
+@@ -85,7 +90,11 @@ size_t page_size() {
+   return getpagesize();
+ }
+ size_t allocation_granularity() {
++#if REX_PLATFORM_GNU_LINUX && REX_ARCH_ARM64
++  return 64 * 1024;  // (pages of 4, 16 or 64 KB: include/rex/system/xmemory.h, PhysicalHostOffset)
++#else
+   return page_size();
++#endif
+ }
+ 
+ uint32_t ToPosixProtectFlags(PageAccess access) {
+@@ -106,6 +115,65 @@ uint32_t ToPosixProtectFlags(PageAccess access) {
    }
  }
  
@@ -2881,7 +2904,7 @@ index fce701e..db4dd04 100644
  bool IsWritableExecutableMemorySupported() {
    return true;
  }
-@@ -234,9 +298,18 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
+@@ -234,9 +302,18 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
    }
  #endif
  
@@ -2903,7 +2926,7 @@ index fce701e..db4dd04 100644
    }
  #if defined(MAP_FIXED_NOREPLACE) && REX_PLATFORM_LINUX
    // Handle EEXIST: address already has a mapping (e.g., from prior Reserve)
-@@ -245,8 +318,9 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
+@@ -245,8 +322,9 @@ void* AllocFixed(void* base_address, size_t length, AllocationType allocation_ty
        (allocation_type == AllocationType::kCommit ||
         allocation_type == AllocationType::kReserveCommit)) {
      // Verify the entire range is mapped before using mprotect
@@ -2915,7 +2938,7 @@ index fce701e..db4dd04 100644
          return base_address;
        }
      }
-@@ -260,7 +334,8 @@ bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocati
+@@ -260,7 +338,8 @@ bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocati
    switch (deallocation_type) {
      case DeallocationType::kDecommit: {
        // Decommit: remove access first, then release physical pages
@@ -2925,7 +2948,7 @@ index fce701e..db4dd04 100644
          return false;
        }
  #if defined(MADV_DONTNEED)
-@@ -269,7 +344,7 @@ bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocati
+@@ -269,7 +348,7 @@ bool DeallocFixed(void* base_address, size_t length, DeallocationType deallocati
        return true;
      }
      case DeallocationType::kRelease: {
@@ -2934,7 +2957,7 @@ index fce701e..db4dd04 100644
      }
      default:
        // how we get here? :(
-@@ -289,7 +364,15 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
+@@ -289,7 +368,15 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
    //             This really shouldn't be an issue since VirtualProtect on Windows isn't truly
    //             atomic in a mutli-threaded process either, but it's something to be aware of.
    // Query old access before changing, if the caller needs it
@@ -2950,7 +2973,7 @@ index fce701e..db4dd04 100644
      LinuxMapEntry e;
      if (FindEntryForAddress(base_address, e)) {
        *out_old_access = PermsToPageAccess(e.perms);
-@@ -297,8 +380,8 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
+@@ -297,8 +384,8 @@ bool Protect(void* base_address, size_t length, PageAccess access, PageAccess* o
    }
  #endif
  
@@ -2961,7 +2984,7 @@ index fce701e..db4dd04 100644
  }
  
  bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
-@@ -310,12 +393,22 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
+@@ -310,12 +397,22 @@ bool QueryProtect(void* base_address, size_t& length, PageAccess& access_out) {
    access_out = PageAccess::kNoAccess;
    length = 0;
  
@@ -2985,7 +3008,7 @@ index fce701e..db4dd04 100644
    length = static_cast<size_t>(e.end - addr);
    access_out = PermsToPageAccess(e.perms);
  
-@@ -377,16 +470,15 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
+@@ -377,16 +474,15 @@ FileMappingHandle CreateFileMappingHandle(const std::filesystem::path& path, siz
      shm_unlink(full_path.c_str());
      return kFileMappingHandleInvalid;
    }
@@ -3006,7 +3029,7 @@ index fce701e..db4dd04 100644
  }
  
  void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, PageAccess access,
-@@ -407,15 +499,21 @@ void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, P
+@@ -407,15 +503,21 @@ void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, P
    }
  
    uint32_t prot = ToPosixProtectFlags(access);
@@ -3033,7 +3056,7 @@ index fce701e..db4dd04 100644
      return nullptr;
    }
  
-@@ -423,7 +521,7 @@ void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, P
+@@ -423,7 +525,7 @@ void* MapFileView(FileMappingHandle handle, void* base_address, size_t length, P
  }
  
  bool UnmapFileView(FileMappingHandle handle, void* base_address, size_t length) {
@@ -5039,7 +5062,7 @@ index 3e8e12d..171ebe3 100644
    auto color_space = *color_space_ptr;
    assert_true(texture_format == rex::graphics::xenos::TextureFormat::k_8_8_8_8 ||
 diff --git a/src/system/CMakeLists.txt b/src/system/CMakeLists.txt
-index 4c9d2e0..d3badba 100644
+index 4c9d2e0..3c7c0f8 100644
 --- a/src/system/CMakeLists.txt
 +++ b/src/system/CMakeLists.txt
 @@ -1,3 +1,4 @@
@@ -5051,7 +5074,7 @@ index 4c9d2e0..d3badba 100644
  if(WIN32)
      target_link_libraries(rexruntime PRIVATE ws2_32)
  endif()
-+if(APPLE)
++if(APPLE OR (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64"))  # (Linux: on ARM)
 +    target_sources(rexruntime PRIVATE xmemory_mac.cpp)
 +endif()
  
@@ -5343,7 +5366,7 @@ index ca7f4e8..8de386f 100644
          }
 diff --git a/src/system/xmemory_mac.cpp b/src/system/xmemory_mac.cpp
 new file mode 100644
-index 0000000..c20f9f5
+index 0000000..cc753a7
 --- /dev/null
 +++ b/src/system/xmemory_mac.cpp
 @@ -0,0 +1,53 @@
@@ -5354,7 +5377,7 @@ index 0000000..c20f9f5
 + * @license     BSD 3-Clause License (as the rest of rexglue)
 + */
 +#include <rex/platform.h>
-+#if REX_PLATFORM_MAC
++#if REX_PLATFORM_MAC || (REX_PLATFORM_GNU_LINUX && REX_ARCH_ARM64)
 +
 +#include <algorithm>
 +
@@ -7369,7 +7392,7 @@ index ebabe7f..62b81b3 100644
    // we'll still get an X11 (Xwayland) window
    setenv("GDK_BACKEND", "x11", 1);
 diff --git a/thirdparty/CMakeLists.txt b/thirdparty/CMakeLists.txt
-index b5641c4..4eabe5b 100644
+index b5641c4..fce20d9 100644
 --- a/thirdparty/CMakeLists.txt
 +++ b/thirdparty/CMakeLists.txt
 @@ -1,3 +1,4 @@
@@ -7441,6 +7464,18 @@ index b5641c4..4eabe5b 100644
  
  # Common defines for both libraries
  set(FFMPEG_COMMON_DEFINES
+@@ -590,6 +607,11 @@ target_include_directories(libavutil
+ )
+ target_compile_definitions(libavutil PRIVATE ${FFMPEG_COMMON_DEFINES})
+ target_compile_options(libavutil PRIVATE -w)  # Suppress warnings in third-party code
++if(IS_ARM64 AND UNIX AND NOT APPLE AND NOT ANDROID)  # (FFmpeg's settings there expect arc4random, which glibc has only since 2.36)
++    file(CONFIGURE OUTPUT "${FFMPEG_OVERLAY_BUILD_DIR}/arc4random.h" @ONLY CONTENT
++"#include <sys/random.h>\nstatic inline unsigned slug_random(void) { unsigned n = 0; while (getrandom(&n, sizeof n, 0) != sizeof n); return n; }\n#define arc4random slug_random\n")
++    set_source_files_properties(${FFMPEG_DIR}/libavutil/random_seed.c PROPERTIES COMPILE_OPTIONS "-include;${FFMPEG_OVERLAY_BUILD_DIR}/arc4random.h")
++endif()
+ if(WIN32)
+     target_link_libraries(libavutil PRIVATE bcrypt)
+ endif()
 diff --git a/thirdparty/crypto/sha256.cpp b/thirdparty/crypto/sha256.cpp
 index f63fb2a..f4b2a34 100644
 --- a/thirdparty/crypto/sha256.cpp

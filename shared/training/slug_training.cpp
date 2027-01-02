@@ -872,12 +872,7 @@ bool TrainingCommand(int id) {
         return true;
     }
     if (makersCommand >= 0 && id == makersCommand) {
-        if (slugattack::On())
-            slugattack::Say(slugattack::NotHere());
-        else if (get("debug_menu") <= 0)
-            slugattack::Say(slugdebug::kOpenOff);
-        else
-            slugnc::OpenMakers();
+        slug_train_makers();
         return true;
     }
     if (id != frameCommand) return false;
@@ -893,3 +888,14 @@ void ResetTraining() {
     for (const recomp::FeatureInfo &feature : Features()) set(feature.name.c_str(), 0);
 }
 } // namespace slug
+
+extern "C" void slug_train_makers(void) {
+    if (!slugnc::MakersMenu())
+        slugattack::Say(slugdebug::kOpenNone);
+    else if (slugattack::On())
+        slugattack::Say(slugattack::NotHere());
+    else if (get("debug_menu") <= 0)
+        slugattack::Say(slugdebug::kOpenOff);
+    else
+        slugnc::OpenMakers();
+}

@@ -1,6 +1,6 @@
 """slugbuild.py: what every build script here uses. Compiles with at most three compilers at once, notes every file a compiler reads and stops if one lies outside
 slug-src and slug-private, does the section steps, links without a time stamp and prints the program's SHA-256 (compared with the expected one if the caller gives a list).
-Linux: SLUG_TARGET=linux builds the same programs for Linux x86-64 (tools/linux.py: flags, SDK). SLUG_TARGET=mac, on a Mac: for macOS (tools/mac.py).
+Linux: SLUG_TARGET=linux builds the same programs for Linux x86-64, with SLUG_ARCH=arm64 for ARM (tools/linux.py: flags, SDK). SLUG_TARGET=mac, on a Mac: for macOS (tools/mac.py).
 Android: SLUG_TARGET=android, with SLUG_LLVM the NDK's clang: lib<program>.so for 64-bit ARM (tools/android.py).
 Tools and SDKs: SLUG_LLVM (folder of clang), else ../llvm-mingw-20250613-ucrt-x86_64/bin; SLUG_PRIVATE, else ../slug-private; SLUG_MADE: where objects, patched files and programs go, else SLUG_PRIVATE. SLUG_OUT: where the programs go, else out/ there."""
 import hashlib,os,subprocess,sys,time
@@ -10,7 +10,7 @@ S=Path(__file__).resolve().parents[1];P=Path(os.environ.get('SLUG_PRIVATE',S.par
 BIN=Path('/usr/bin') if NATIVE else Path(os.environ.get('SLUG_LLVM',S.parent/'llvm-mingw-20250613-ucrt-x86_64/bin')).resolve();ANY=[S,P]
 if not NATIVE:os.environ['PATH']=str(BIN)+os.pathsep+os.environ['PATH'];ANY.append(BIN.parent)
 LINUX=os.environ.get('SLUG_TARGET','windows')=='linux';ANDROID=os.environ.get('SLUG_TARGET','windows')=='android';MADE=Path(os.environ.get('SLUG_MADE',P)).resolve();ANY.append(MADE)
-if LINUX:import linux as X;ANY+=X.FOLDERS;MADE/='linux'
+if LINUX:import linux as X;ANY+=X.FOLDERS;MADE/=X.NAME
 if MAC:import mac as X;ANY+=X.FOLDERS;MADE/='mac-'+X.ARCH
 if ANDROID:import android as X;ANY+=X.FOLDERS;MADE/='android-arm64'
 OBJECTS,OUT=MADE/'objects',Path(os.environ.get('SLUG_OUT',MADE/'out')).resolve() # (the ready-made objects and the programs)

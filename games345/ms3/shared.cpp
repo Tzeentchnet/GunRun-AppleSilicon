@@ -64,6 +64,9 @@ namespace {
     constexpr int kMaxSprites = 381, kMaxPerLine = 96;
     // The order pixels are added in as a sprite is zoomed wider
     constexpr uint8_t kZoomOrder[16] = {8, 4, 12, 2, 14, 6, 10, 0, 9, 3, 15, 7, 13, 1, 11, 5};
+    // Raised with every change of the video memory: what has been found out from it still holds while this stands
+    thread_local uint64_t vramWrites = 0;
+    bool unseen = false; // The frame is run for its memory alone: LineEnd
     // The C ROM pairs' bit planes (cartridge format: bytes 0, 2, 1, 3)
     constexpr int kPlanes[4] = {0, 2, 1, 3};
 
@@ -142,6 +145,31 @@ namespace {
         const uint8_t *p = tile + block * 32 + (y & 7) * 4;
         const int s = x & 7;
         return ((p[0] >> s) & 1) << kPlanes[0] | ((p[1] >> s) & 1) << kPlanes[1] | ((p[2] >> s) & 1) << kPlanes[2] | ((p[3] >> s) & 1) << kPlanes[3];
+    }
+    // The same as SpritePixel for x 0 to 15
+    struct Spread60 {
+        uint64_t of[4][256];
+
+        Spread60() {
+            for (int k = 0; k < 4; k++)
+                for (int b = 0; b < 256; b++) {
+                    of[k][b] = 0;
+                    for (int i = 0; i < 8; i++) of[k][b] |= uint64_t((b >> i & 1) << kPlanes[k]) << 8 * i;
+                }
+        }
+    };
+
+    const Spread60 spread60;
+
+    inline bool inks60(const uint8_t *tile, int y, uint8_t *out) {
+        uint64_t v[2];
+        const uint8_t *p = tile + (y >= 8 ? 32 : 0) + (y & 7) * 4;
+        const auto &o = spread60.of;
+        v[1] = o[0][p[0]] | o[1][p[1]] | o[2][p[2]] | o[3][p[3]];
+        p += 64;
+        v[0] = o[0][p[0]] | o[1][p[1]] | o[2][p[2]] | o[3][p[3]];
+        std::memcpy(out, v, 16);
+        return v[0] | v[1];
     }
     inline int FixPixel(const uint8_t *tile, int x, int y) {
         static constexpr uint8_t kColumn[4] = {0x10, 0x18, 0x00, 0x08};
@@ -228,6 +256,7 @@ bool NeoVideo::WriteRegister(uint32_t address, uint16_t value, int pixel) {
         break;
     case 0x2:
         m_lastWrite = LogVram(s.vramAddress, pixel);
+        if (s.vram[s.vramAddress] != value) vramWrites++;
         s.vram[s.vramAddress] = value;
         s.vramAddress = static_cast<uint16_t>((s.vramAddress & 0x8000) | ((s.vramAddress + s.vramModulo) & 0x7FFF));
         break;
@@ -384,7 +413,7 @@ void NeoVideo::DrawSprites(int line) {
         howto::on = spin::on = false;
     }
     // A still backdrop hangs on its first strip: the game can move that one anew every few lines
-    if (monitor && ms3rom::fill.active && line < 256)
+    if (monitor && !unseen && ms3rom::fill.active && line < 256)
         for (int i = 0; i < ms3rom::fill.n; i++) {
             const auto &layer = ms3rom::fill.L[i];
             static thread_local int top[ms3rom::kL];
@@ -487,7 +516,20 @@ void NeoVideo::DrawSprites(int line) {
         for (int i = 0; i < ms3rom::fill.n; i++)
             bridge |= ms3rom::fill.L[i].base == 0x242f00 || ms3rom::fill.L[i].base == 0x242f00 + 4u * 150 * 18;
     }
-    if (monitor) {
+    // In a frame nobody sees the drawing for the sides is left out. What they remember goes on as ever: which list of the
+    // game's is on the screen, and with things there that have left the picture (leavers.inc) all that these need
+    const bool brief = monitor && unseen && line != kFirstLine && leavers::none();
+    if (brief) {
+        static thread_local uint64_t writes, total;
+        if (line == kFirstLine + 1 || writes != vramWrites || total != preclip::total) {
+            const auto *owner = reinterpret_cast<const NeoGeo *>(reinterpret_cast<const char *>(this) - offsetof(NeoGeo, video));
+            preclip::glance(owner->frame, &s.vram[0]);
+            writes = vramWrites;
+            total = preclip::total;
+        }
+        preclip::keeps = 0;
+    }
+    if (monitor && !brief) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Winvalid-offsetof"
         const auto *owner = (slugRedraw
@@ -541,7 +583,7 @@ void NeoVideo::DrawSprites(int line) {
                 fxedge::extra[fxedge::count++] = e;
             }
         }
-        if (slide) {
+        if (slide && (!unseen || line == kFirstLine)) {
             // Mission 2's ice cave: the snow slide at its left end goes on to the wide picture's edge (snow.h). Placed
             // anew on every line: the game moves its sprites partway down the screen
             static thread_local fxedge::Extra seen[96];
@@ -699,7 +741,8 @@ void NeoVideo::DrawSprites(int line) {
                 fxedge::extra[fxedge::count++] = e;
             }
         }
-        edges::objects(&s.vram[0], owner->frame, line, line == kFirstLine, sprites, spriteBytes, &T().zoomX[14][0],
+        if (!unseen || line == kFirstLine)
+            edges::objects(&s.vram[0], owner->frame, line, line == kFirstLine, sprites, spriteBytes, &T().zoomX[14][0],
             &zoomY[0xF0 << 8]);
         if (line == kFirstLine && !slugRedraw) {
             leavers::picture(*owner, s);
@@ -724,6 +767,10 @@ void NeoVideo::DrawSprites(int line) {
         fps60::ram(reinterpret_cast<const NeoGeo *>(reinterpret_cast<const char *>(this) - offsetof(NeoGeo, video))
                 ->ram.data());
 #pragma clang diagnostic pop
+    }
+    if (unseen) {
+        if (monitor && line == kFirstLine) ms3edge::trims::current().start();
+        return;
     }
     if(monitor)monitor->open(line==kFirstLine);
     if (monitor) std::fill_n(fxedge::owner[line & 1], 96, 0);
@@ -809,11 +856,13 @@ void NeoVideo::DrawSprites(int line) {
             actors ? actors->mark(n, x, y - kFirstLine, rows, zoomXv, zoomYv, attr >> 8, line - kFirstLine) : nullptr;
         const bool flip = attr & 1;
         int ox = x;
+        uint8_t ink60[16];
+        if (!inks60(data, pixelRow, ink60)) continue;
         for (int i = 0; i < 16; i++) {
             if (!t.zoomX[zoomXv][i]) {
                 continue;
             }
-            const int c = SpritePixel(data, flip ? 15 - i : i, pixelRow);
+            const int c = ink60[flip ? 15 - i : i];
             if (c) {
                 if (piece && ox >= x && ox < x + 16) {
                     piece->shape.ink[line - y][ox - x] = c;
@@ -834,6 +883,8 @@ void NeoVideo::DrawSprites(int line) {
     }
 }
 
+#include "sixty/fast.inc"
+
 void NeoVideo::ShowLine(int line, uint32_t *out) {
     const slugcalm::Line calm(s, m_paletteWrites, line == kFirstLine && !slugRedraw);
     const Tables &t = T();
@@ -846,21 +897,31 @@ void NeoVideo::ShowLine(int line, uint32_t *out) {
         if(row>=0 && row<224){
             auto& stream=ms3edge::streams;
             if (ms3edge::extended()) stream.map(row, pal, table);
-            for(int sx=-ms3edge::B;sx<320+ms3edge::B;sx++){
-                const int x=sx&511;
-                const int dot=14+std::clamp(sx,0,319);
-                auto rgb=[&](int idx){return table[m_paletteWrites.empty()?pal[idx]:PaletteAt(s.paletteBank,idx,dot)];};
-                ms3edge::edge.rgb[row][x]=rgb(buffer[x]?(buffer[x]&0xfff):0xfff);
-                if(ms3edge::extended()){
+            if (ms3edge::extended())
+                for (const auto &[from, to, n] : {std::array{512 - ms3edge::B, 0, int(ms3edge::B)},
+                         std::array{0, int(ms3edge::B), 320 + ms3edge::B}}) {
                     for (int i = 0; i < 3; i++) {
-                        int p=stream.plane[i][x]&0xfff;
-                        if(i==1&&stream.active&&row>=136&&row<=213&&stream.debris[x]){
-                            int u=sx+stream.ring[1].world;
-                            if(u>=434&&u<750&&std::abs(2*stream.ring[0].world-stream.ring[1].world)<=2)p=stream.debris[x];
-                        }
-                        stream.ring[i].index[row][sx + ms3edge::B] = p;
+                        const uint16_t *a = stream.plane[i] + from;
+                        uint32_t *b = stream.ring[i].index[row] + to;
+                        for (int k = 0; k < n; k++) b[k] = a[k] & 0xfff;
                     }
-                    stream.overlay[row][sx+ms3edge::B]=stream.fore[x]!=0;
+                    const uint16_t *a = stream.fore + from;
+                    bool *b = stream.overlay[row] + to;
+                    for (int k = 0; k < n; k++) b[k] = a[k] != 0;
+                }
+            const bool shore60 = ms3edge::extended() && stream.active && row >= 136 && row <= 213 &&
+                std::abs(2 * stream.ring[0].world - stream.ring[1].world) <= 2;
+            for (int sx = -ms3edge::B; sx < 320 + ms3edge::B; sx++) {
+                if (sx == 24 && !shore60) sx = 296;
+                const int x = sx & 511;
+                const int dot = 14 + std::clamp(sx, 0, 319);
+                auto rgb = [&](int idx) {
+                    return table[m_paletteWrites.empty() ? pal[idx] : PaletteAt(s.paletteBank, idx, dot)];
+                };
+                ms3edge::edge.rgb[row][x] = rgb(buffer[x] ? (buffer[x] & 0xfff) : 0xfff);
+                if (shore60 && stream.debris[x]) {
+                    const int u = sx + stream.ring[1].world;
+                    if (u >= 434 && u < 750) stream.ring[1].index[row][sx + ms3edge::B] = stream.debris[x];
                 }
             }
             if (ms3edge::extended()) {
@@ -901,8 +962,16 @@ void NeoVideo::ShowLine(int line, uint32_t *out) {
                         });
                     for (int i = 0; i < F.n; i++) {
                         const auto &L = F.L[i];
+                        if (fast60::line(i, row, line, sprites, tiles, mask, animOff, anim, board->program,
+                                [&](int idx, bool left) {
+                                    return table[m_paletteWrites.empty()
+                                            ? pal[idx]
+                                            : PaletteAt(s.paletteBank, idx, left ? 14 : 14 + 319)];
+                                }))
+                            continue;
                         for (int j = 0; j < 2 * ms3rom::kS; j++) {
                             const int sx = ms3rom::unslot(j);
+                            if (!fast60::shown(sx)) continue;
                             uint32_t out = 0;
                             uint16_t lo, attr;
                             int px, py;
@@ -1104,11 +1173,18 @@ void NeoVideo::LineEnd(int line, uint32_t *picture, bool draw) {
     if (draw && line >= kFirstLine && line < kFirstLine + kHeight) {
         ShowLine(line, &picture[(line - kFirstLine) * kWidth]);
     }
+    // A frame run for the game's memory alone (a rollback's): the chip's own drawing is seen by nobody, and the next
+    // frame shown begins its line buffers and lists anew
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+    unseen = !draw && !slugRedraw && !fps60::on &&
+        reinterpret_cast<const NeoGeo *>(reinterpret_cast<const char *>(this) - offsetof(NeoGeo, video))->noPicture;
+#pragma clang diagnostic pop
     const int next = (line + 1) % kLines, after = (line + 2) % kLines;
     if (next >= kFirstLine && next < kFirstLine + kHeight) {
         DrawSprites(next);
     }
-    if (after >= kFirstLine && after < kFirstLine + kHeight) {
+    if (!unseen && after >= kFirstLine && after < kFirstLine + kHeight) {
         FindSprites(after);
     }
 }
@@ -1132,6 +1208,7 @@ void NeoVideo::Serialize(Archive &ar) {
         m_writes.clear();
         m_paletteWrites.clear();
         m_lineStamp++;
+        vramWrites++;
         m_lastRegister = m_lastWrite = m_lastLine = -1;
         fps60::lost();
         // SLUG_DEMO (a loaded state may be a game where a demo was, or the other way round: the program follows at

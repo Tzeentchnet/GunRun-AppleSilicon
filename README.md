@@ -10,7 +10,14 @@ shaders, training tools and Score attack.</b></p>
 
 <p align="center">
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
-  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20x86--64%20%7C%20macOS-informational">
+  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-informational">
+</p>
+
+<p align="center">
+<a href="https://quiverlauncher.com/apps/metal-slug-gunrun">
+  <img src="https://quiverlauncher.com/badges/available-on-quiver-shield.png" alt="Available on Quiver Launcher" height="26" />
+</a>
+  <a href="https://decompbuddy.com"><img src="https://decompbuddy.com/get-it-on.svg" alt="Get It On Decomp Buddy" width="198" height="28"></a>
 </p>
 
 <p align="center">
@@ -258,18 +265,26 @@ own copy in the `roms` folder and GunRun adds it when you start XX, or choose it
 
 | Area | State |
 | --- | --- |
-| Metal Slug 1, 2, 2 Turbo, X, 3, 4, 5 | Working |
-| Metal Slug 6 | Working |
-| Metal Slug XX | Working |
+| Metal Slug 1 | Perfect: playable from start to finish |
+| Metal Slug 2 | Perfect: playable from start to finish |
+| Metal Slug 2 Turbo | Perfect: playable from start to finish |
+| Metal Slug X | Perfect: playable from start to finish |
+| Metal Slug 3 | Perfect: playable from start to finish |
+| Metal Slug 4 | Perfect: playable from start to finish |
+| Metal Slug 5 | Perfect: playable from start to finish |
+| Metal Slug 6 | Perfect: playable from start to finish |
+| Metal Slug XX | Perfect: playable from start to finish |
 | Widescreen, 16:9 and 16:10 | Working in every game. You may still see small faults at the sides |
 | Walking and shooting across the whole wide picture | Working in every game |
 | 60fps | Working in every game. Short stretches can still run without the extra pictures |
-| HDR | Working, tested on the Steam Deck OLED |
+| HDR | Working, tested on the Steam Deck OLED and on a Mac |
 | Shaders and borders | Working in every game |
 | Save states | Working in 1 to 6. XX has its own save |
 | Windows 10 and 11 | Tested the most |
-| Linux, x86-64 | New, with much less testing than Windows |
-| Mac, Apple silicon and Intel | Experimental: new in 1.0.6, tested on one M1 so far |
+| Linux, x86-64 | Working, tested on a Steam Deck OLED |
+| Mac, Apple silicon and Intel | Experimental: tested on one M1 so far, not yet on a real Intel Mac |
+| Android | Experimental: new in 1.0.7 |
+| Linux on ARM64 | Experimental: new in 1.0.7, not yet tried on a real device |
 | Online play | Planned for 1.1, see the [Roadmap](#roadmap) |
 
 Please report anything that looks or plays wrong in [Issues](../../issues). Say which game and mission it was, and add the
@@ -322,17 +337,23 @@ Not every game has every option. The launcher says which games a setting is for.
 
 | System | What to get |
 | --- | --- |
-| Windows 10 or 11, 64 bit | `GunRun-v1.0.6-Windows-x64.zip` |
-| Linux, x86-64 | `GunRun-v1.0.6-Linux-x64.tar.gz` |
-| Mac, Apple silicon (experimental) | `GunRun-v1.0.6-macOS-arm64.dmg` |
-| Mac, Intel (experimental) | `GunRun-v1.0.6-macOS-x86_64.dmg` |
+| Windows 10 or 11, 64 bit | `GunRun-v1.0.7-Windows-x64.zip` |
+| Linux, x86-64 | `GunRun-v1.0.7-Linux-x64.tar.gz` |
+| Linux, ARM64 (experimental) | `GunRun-v1.0.7-Linux-arm64.tar.gz` |
+| Android 10 or newer, ARM64 (experimental) | `GunRun-v1.0.7-Android.apk` |
+| Mac, Apple silicon (experimental) | `GunRun-v1.0.7-macOS-arm64.dmg` |
+| Mac, Intel (experimental) | `GunRun-v1.0.7-macOS-x86_64.dmg` |
 
 **Windows:** unpack it anywhere except Program Files, and start `GunRun.exe`. The programs aren't signed. If Windows warns
 you, choose More info, then Run anyway.
 
 **Mac:** open the `.dmg` and drag GunRun into Applications. The app isn't signed with an Apple account, so macOS refuses it the
 first time. Open it once, close the message, then go to System Settings, Privacy & Security, and choose Open Anyway. After
-that it opens normally.
+that it opens normally. In full screen, macOS turns on Game Mode by itself on Apple silicon with macOS 14 or newer, in every game
+but XX.
+
+**Android:** open the `.apk` on your phone or tablet and allow the installation when Android asks. Then add your ROMs on the first
+screen.
 
 **Linux:** unpack it on the computer it will run on, because copying through Windows or a USB stick can lose the files'
 permissions. Double-click `gunrun.sh` and choose Execute, or type `bash gunrun.sh`. It's a native program, you don't need
@@ -421,6 +442,7 @@ is left without a key, and the page tells you so.
 | <kbd>F8</kbd> (1 to 6 and X) | Record a run. With <kbd>Shift</kbd>, play it back |
 | <kbd>-</kbd> / <kbd>=</kbd> (3, 4 and 5) | Slower / faster |
 | <kbd>F2</kbd> / <kbd>F3</kbd> (1 to 6 and X) | The arcade machine's test and service buttons |
+| Debug menu (2 to 6, X and XX), no key until you choose one | The makers' debug menu. Turn on Enable debug page under Training first |
 
 ## Menu
 
@@ -501,13 +523,23 @@ The game never sees that picture. Its logic, timing and difficulty stay as they 
 
 ## Roadmap
 
-**Main focus now: Android and Linux on ARM**
+**Main focus now: widescreen drawn by the games themselves**
 
-These are built from 1.0.6. Work on 1.1 starts once GunRun runs on all of them.
+The arcade games only prepare what fits on a 4:3 screen, so until now GunRun added much of the scenery at the sides on top of
+the finished picture. That's why pieces there can still flicker, pop in or vanish when you walk back. We're changing that in
+Full width:
 
-- **Android version**
-- **Mac version:** out since 1.0.6 as experimental. Next come the faults you report.
-- **Linux on ARM**
+- **The games look ahead and behind:** they load and draw the level past the old screen edges themselves, on both sides.
+- **Our own artwork goes into the game's memory:** where the original has nothing to show, the piece we drew becomes part of
+  the level, so it moves with everything else and stays where it belongs.
+- **Ground at the sides counts for everyone,** so enemies, grenades and items can use it too, not only you.
+
+Coming to all games soon. Original and Widescreen stay as they are.
+
+**Also now: the new systems**
+
+Android, Linux on ARM64 and the Mac are out as experimental versions. If you have one of them, tell us in
+[Issues](../../issues) how it runs. Work on 1.1 starts once the worst faults you report are fixed.
 
 **Planned for 1.1, after that**
 
@@ -539,6 +571,8 @@ These are built from 1.0.6. Work on 1.1 starts once GunRun runs on all of them.
 - **Metal Slug 7,** the Nintendo DS game that XX is based on. You'd need your own copy.
 - **Classic sounds in 6 and XX** ([requested here](../../issues/51)): an option to play them with the sound effects of the
   Neo Geo games.
+- **Nintendo Switch** ([requested here](../../issues/59)): a homebrew version for consoles that can run it. It has the same kind of
+  processor as the phones, so the Android and Linux on ARM64 versions show what's possible.
 - **Custom levels** for the Neo Geo games.
 
 Missing something? Suggest it in [Issues](../../issues).
@@ -693,7 +727,9 @@ GunRun stands on other people's work:
 - [ner0](https://forums.libretro.com/t/flycast-atomiswave-service-button-transparant-character/25088) on the Libretro
   forums: found the hidden red blood setting of 6
 - [Tzeentchnet](https://github.com/Tzeentchnet): two fixes in 6, picking up weapons with Invincibility on and the black box
-  in Mission 1
+  in Mission 1. On the Mac, Game Mode, lower battery use in 3, 4 and 5 and a large part of the build scripts. Also the tool for
+  `.neo` files
+- [Laurent-67370](https://github.com/Laurent-67370): started the Android app
 - [ReXGlue](https://github.com/rexglue/rexglue-sdk) by Tom Clay, which comes from [Xenia](https://xenia.jp), and
   [FluffyQuack's Metal Slug XX port](https://github.com/FluffyQuack/rexglue-MetalSlugXX): the base of XX
 - [MAME](https://www.mamedev.org), [Neo Geo Launcher](https://github.com/vornoff/neogeo-launcher) and the MiSTer cores:

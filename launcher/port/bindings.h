@@ -64,6 +64,7 @@ inline constexpr BoundAction kBoundActions[] = {
     {recomp::kHotActions[5].name, recomp::kHotActions[5].title, 0},
     {recomp::kHotActions[6].name, recomp::kHotActions[6].title, 0},
     {recomp::kHotActions[7].name, recomp::kHotActions[7].title, 0},
+    {recomp::kHotActions[8].name, recomp::kHotActions[8].title, 0},
     {recomp::kQuitAction.name, recomp::kQuitAction.title, 0},
 };
 inline constexpr int kBoundActionCount = static_cast<int>(sizeof(kBoundActions) / sizeof(kBoundActions[0]));

@@ -123,6 +123,8 @@ The Graphics page's Shader (port/shading.*, adapted from cps2recomp's) draws the
 copyright (c) chyyran and its contributors. Its C header, `third_party/librashader.h`, is in this repository (MIT).
 `librashader.dylib` in the macOS app is built from its source (`tools/librashader.sh`) with the Rust crates its
 `Cargo.lock` names; its licences are in the app's `Resources/licenses`.
+`liblibrashader.so` in the Android app is built from its source too. Its license is `licenses/librashader-MPL-2.0.txt`, and
+the app shows it under System, Licenses.
 
 The presets are RetroArch's [slang-shaders](https://github.com/libretro/slang-shaders) (commit `2b0530b`), with the
 files they use, in the app's `Resources/shaders` (`tools/shaders.py`). Each file's licence is its own, stated at its

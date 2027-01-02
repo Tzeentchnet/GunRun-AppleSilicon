@@ -6,7 +6,7 @@ a fork of Flycast.
 - `core/` what we added to the emulator core: wide picture, 60fps, the sides of still pictures
 - `player/` the program with the window, the menu and the sound
 - `flycast.patch` every line of the fork that we changed
-- `build.sh`, `linux.sh`, `linux.cmake`, `mac.sh` building
+- `build.sh`, `linux.sh`, `linux.cmake`, `mac.sh`, `android.sh` building
 
 ## Where it belongs
 

@@ -3,7 +3,8 @@ A game becomes a shared library, lib<program>.so: an app loads it with SDL 2's o
 The compiler is the NDK's clang: SLUG_LLVM is its folder (toolchains/llvm/prebuilt/<host>/bin). SDL comes from
 SLUG_ANDROID_SDK, else slug-private/sdk/android: SDL2/ (include/SDL2, and lib/libSDL2.so for arm64-v8a) and SDL3/ (only
 its headers, which the shared menu files read).
-The objects are ELF, as Linux's: the section steps are linux.py's. Three things differ from Linux:
+The objects are ELF, as Linux's: the section steps are linux.py's. Four things differ from Linux:
+- A plain char has a sign, as on the PC and the Mac: ARM's own rule is none.
 - Android 10 (API 29) at least. Below it the NDK makes thread_local variables "emulated" (__emutls_v.*), without the
   .tdata and .tbss sections the steps look for.
 - No a*b+c in one step and no merged globals, as on the Mac (tools/mac.py): the sums stay the PC's, and each variable
@@ -19,7 +20,7 @@ SDK = Path(os.environ['SLUG_ANDROID_SDK']).resolve() if os.environ.get('SLUG_AND
 FOLDERS = [SDK] if SDK else []
 COMPILE = [
     *TARGET, '-fPIC', '-fdata-sections', '-ffp-contract=off', '-mno-global-merge', '-fno-emulated-tls',
-    '-DSLUG_ANDROID=1',
+    '-DSLUG_ANDROID=1', '-fsigned-char',
 ]
 STEPS = linux.STEPS
 

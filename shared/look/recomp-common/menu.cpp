@@ -678,7 +678,7 @@ static struct {
 void SlugAsk(const std::string &title, const std::string &text) {
     popup = {};
     popup.on = true;
-    popup.title = title;
+    popup.title = Tr(title);
     popup.text = text;
 }
 
@@ -1736,6 +1736,21 @@ Menu::Chosen Menu::MouseTabbed(MenuMouse what, float x, float y) {
             return {};
         }
     }
+    if (!over && what == MenuMouse::Click && std::getenv("SLUG_PHONE")) { // a finger beside a tab or a button means it
+        float nearest = 0.6f;
+        for (const Hit &hit : m_hits) {
+            if (hit.what != kHitTab && hit.what != kHitBar) {
+                continue;
+            }
+            const float across = std::max({hit.x - x, x - hit.x - hit.w, 0.0f});
+            const float along = std::max({hit.y - y, y - hit.y - hit.h, 0.0f});
+            const float away = (across + along) / hit.h;
+            if (away < nearest) {
+                nearest = away;
+                over = &hit;
+            }
+        }
+    }
     if (!over) {
         return {};
     }
@@ -2064,7 +2079,9 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
             const std::string &category = m_config.features[f].category;
             bool in = false;
             for (const std::string &page : of.pages) {
-                in = in || category == page || Parent(category) == page || Parent(Parent(category)) == page;
+                // (a page with a tab of its own, as Cheats, counts there and not under its parent too)
+                in = in || category == page ||
+                    (!InTab(category) && (Parent(category) == page || Parent(Parent(category)) == page));
             }
             count += in && Changed(f);
         }
@@ -2612,6 +2629,10 @@ void Menu::DrawTabbed(uint32_t *pixels, int width, int height) const {
         if (!crt && type.Width(hint, look.small) + 44 * u > pw) {
             hint = i18n::TrFormat("{}: tab   {}: back   {}: close",
                 {Tr(ByInput(m_config.tabsName)), Tr(ByInput(m_config.backName)), Tr(ByInput(m_config.closeName))});
+        }
+        static const bool phone = getenv("SLUG_PHONE") != nullptr; // slug_phone.h: a finger, no keys
+        if (phone) {
+            hint = Tr("Tap: choose or change   Slide: go through the rows");
         }
         // (on a feature's row, with hotkeys: the button that gives it one, when there is room)
         if (m_config.hotkey && m_zone == kZoneRows && !m_rows.empty() && m_rows[static_cast<size_t>(m_selected)].kind == kRowFeature) {

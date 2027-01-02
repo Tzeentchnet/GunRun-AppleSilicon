@@ -16,6 +16,7 @@ void qol_lost(void);                /* The game is somewhere else now: a save lo
 int qol_state_write(FILE *f);       /* neogeo.c's: the game as a save file has it */
 const char *qol_state_file(void);   /* neogeo.c's: the autosave's file */
 /* The window's */
+void qol_leaves(const uint32_t *fb); /* Android takes the app away, perhaps for good: Autosave, written when it returns */
 int qol_pauses(void);
 int qol_mutes(void);
 int qol_esc_quits(void);

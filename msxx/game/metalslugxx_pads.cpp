@@ -42,6 +42,8 @@ const char* KeyName(SDL_Scancode key);
 #define SDL_GetWindowPixelDensity(w) 1.0f
 #include "../menu/button_panel.h"
 
+const char* msxx_makers_open();  // metalslugxx_own.cpp
+
 namespace metalslugxx {
 namespace {
 using namespace rex::input;

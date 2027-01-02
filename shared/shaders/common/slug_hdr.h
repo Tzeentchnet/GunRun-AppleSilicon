@@ -34,6 +34,9 @@ bool OfferStale(void *window);
 // How bright the system shows an ordinary white while HDR is on, in nits: gamescope (a Steam Deck) 400, Windows about
 // 200
 float UsualPaper();
+#ifdef __APPLE__
+Look Fits(Look look); // For each picture: what the screen can show of it now
+#endif
 
 class Presenter {
 public:

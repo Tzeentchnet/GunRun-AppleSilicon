@@ -120,10 +120,22 @@ constexpr auto endKeys = [] {
     return k;
 }();
 
+// The rows of each key, in their order
+constexpr auto endRows = [] {
+    std::array<std::array<uint8_t, 17>, 256> k{}; // the number, then the rows
+    for (size_t i = 0; i < std::size(ends); i++) {
+        auto &of = k[endKey(ends[i].base)];
+        of[++of[0]] = uint8_t(i);
+    }
+    return k;
+}();
+
 inline const End *endat(const Layer &layer, int x, int line, bool cover = false) {
     if (!endKeys[endKey(layer.base)]) return nullptr;
     const int u = x - layer.X, v = (line - layer.oy) & 511;
-    for (const End &end : ends)
+    const auto &rows = endRows[endKey(layer.base)];
+    for (int i = 1; i <= rows[0]; i++) {
+        const End &end = ends[rows[i]];
         if (end.on && end.base == layer.base && u >= end.from && u < end.to && v >= end.top && v < end.bottom &&
             (cover ? end.cover : end.what != End::Keep)) {
             if (end.standing && layer.cut == 1 << 20) continue;
@@ -134,5 +146,6 @@ inline const End *endat(const Layer &layer, int x, int line, bool cover = false)
             }
             return &end;
         }
+    }
     return nullptr;
 }

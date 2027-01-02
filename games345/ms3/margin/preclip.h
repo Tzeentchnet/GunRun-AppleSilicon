@@ -187,4 +187,16 @@ template <class Extra, int N> inline int resolve(uint64_t frame, int scan, const
     }
     return count;
 }
+
+// What resolve() finds out about the list on the screen (shown), nothing else: for a line that is not drawn. Not for the
+// first line of a frame, where resolve() may have to start afresh.
+inline void glance(uint64_t frame, const uint16_t *v) {
+    uint64_t seen = 0;
+    for (uint64_t i = total; i-- > 0 && total - i <= kRing;) {
+        const auto &c = ring[i % kRing];
+        if (c.frame + 8 < frame) break;
+        if (!c.clipped && c.tick > seen && c.matches(v)) seen = c.tick;
+    }
+    if (seen) shown = seen;
+}
 } // namespace preclip

@@ -15,6 +15,11 @@
 #include "slug_crt.h"
 #include "slug_capture_words.h"
 #include "slug_attack.h"
+#include "phone6.h"
+#ifdef SLUG_PHONE
+#include "i18n.h"
+#include "state_slots.h"
+#endif
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -128,6 +133,7 @@ void configure() {
 	if (recomp::MenuLock != lock6) lockOthers = recomp::MenuLock, recomp::MenuLock = lock6;
 #endif
 	mc = {};
+	PHONE(recomp::i18n::SetLanguage(recomp::i18n::Resolve("", recomp::i18n::FromEnvironment()));)
 	for (const Row &r : ROWS) mc.features.push_back({r.tab, r.title, r.words, r.choices});
 	mc.features[S_SHADER].description = shade6words(); mc.features[S_SHADER].choices = shade6names();
 	mc.value = [](size_t i) { const int r = run6((int)i); return r >= 0 ? r : set6((int)i); };
@@ -167,6 +173,7 @@ void configure() {
 	slug::Tidy(mc);
 	shade6rows(mc, menu, S_SHADER);
 	shade6refresh(mc, true);
+	PHONE(phone6::Rows(mc);)
 	menu.Configure(mc); menu.SetCompact(slug_crt_on());	// (on a CRT large letters and no thin lines)
 }
 int answer(const recomp::Menu::Chosen &c) {
@@ -179,8 +186,8 @@ int answer(const recomp::Menu::Chosen &c) {
 	default: return menu.IsOpen() ? M_NONE : M_CLOSED;
 	}
 }
-int first(int w) { static const bool launcher = getenv("SLUG_RESTART"); return launcher && (w == S_SHAPE || w == S_PRESET || w == S_AREA || w == S_PAUSE || w == S_AUTOSAVE || w == S_COINS) ? 0 : ROWS[w].first; }	// (by the launcher: Modern; alone: as it always was)
-struct Init { Init() { for (int i = 0; i < S_COUNT; i++) now[i] = first(i); if (getenv("SLUG_RESTART")) given[S_SHAPE] = given[S_AREA] = given[S_COINS] = given[S_LANG] = true; } } init;
+int first(int w) { static const bool launcher = PHONE(true ||) getenv("SLUG_RESTART"); return launcher && (w == S_SHAPE || w == S_PRESET || w == S_AREA || w == S_PAUSE || w == S_AUTOSAVE || w == S_COINS) ? 0 : ROWS[w].first; }	// (by the launcher: Modern; alone: as it always was)
+struct Init { Init() { for (int i = 0; i < S_COUNT; i++) now[i] = first(i); if (PHONE(true ||) getenv("SLUG_RESTART")) given[S_SHAPE] = given[S_AREA] = given[S_COINS] = given[S_LANG] = true; } } init;
 }
 
 Slot6 (*slot6info)(int) = nullptr;

@@ -19,4 +19,8 @@ extern std::atomic<const float* (*)(const void* stream)> on_music;
 extern std::atomic<void (*)(uint32_t user, void* gamepad)> on_pad;  // what a pad says (X_INPUT_GAMEPAD), before the keyboard is mixed in
 extern std::atomic<uint16_t (*)(uint32_t user, uint16_t buttons)> on_keys;  // a pad's buttons, on the way to key strokes
 extern std::atomic<void (*)()> on_swap;  // called on the game's thread before each picture is shown
+#ifdef __ANDROID__
+// A finger on the picture, on the window's thread: 0 down, 1 moves, 2 up; x and y from 0 to 1
+extern std::atomic<void (*)(int what, long long finger, float x, float y)> on_finger;
+#endif
 }  // namespace rex::options

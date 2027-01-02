@@ -96,6 +96,8 @@ void slugDump(const char *file);
 #include "../shared/slug_boss_neo.h"
 #include "../shared/slug_timer_neo.h"
 #include <thread>
+#include "../shared/slug_phone.h"
+#include "../shared/slug_app.h"
 #include "../shared/slug_tabs.h"
 #include "../shared/slug_debug.h"
 #include "slug_calm.h"
@@ -589,11 +591,22 @@ struct Controls {
     // (forced controls as held: autofire put in as the frame reads them, as for the host's own. Run-ahead's kept frames)
     bool forcedAutofire = false;
 
+    // Android takes the app away: SDL says so while it is asked for events, and doesn't answer the next question until the
+    // app is back. While the board reads its controls, in the middle of a frame, there is nothing whole to save, so
+    // it is not asked again before the loop has (leaving)
+    mutable bool reading = false, leaving = false;
+    void Pump() const {
+        if (leaving) return;
+        reading = true;
+        SDL_PumpEvents();
+        reading = false;
+    }
+
     // The controls as Read would make them now, with nothing changed (the coin's pulse, the test switch's hold): the
     // players' as held (before autofire) and the switches. True when nothing but the players' sticks and buttons is
     // held or under way (no coin, Start, test or service): only then may run-ahead keep its frames
     bool Sample(uint32_t out[3]) const {
-        SDL_PumpEvents();
+        Pump();
         const bool *keys = SDL_GetKeyboardState(nullptr);
         if (touch && touch->Shown()) {
             return false; // (the touch screen's controls are read once a frame, a tap lasting some frames: not asked twice)
@@ -660,7 +673,7 @@ struct Controls {
             }
             return;
         }
-        SDL_PumpEvents();
+        Pump();
         const bool *keys = SDL_GetKeyboardState(nullptr);
         uint32_t p1 = port::BoundBits(*table, *bindings, 0, keys, pads[0]);
         if (touch) {
@@ -1669,6 +1682,13 @@ int main(int argc, char **argv) {
         SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
                               SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (fullNow ? SDL_WINDOW_FULLSCREEN : 0) |
                                   (opengl ? SDL_WINDOW_OPENGL : 0) | (getenv("NEOGECOMP_HIDDEN_WINDOW") || hiddenWindow ? SDL_WINDOW_HIDDEN : 0));
+#ifdef __ANDROID__
+        if (opengl) { // (its surface is made with the window, for what the shaders' context asks: shading.cpp)
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+            SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+        }
+#endif
         SDL_Window *made = SDL_CreateWindowWithProperties(properties);
         SDL_DestroyProperties(properties);
 #ifndef __ANDROID__
@@ -1698,6 +1718,9 @@ int main(int argc, char **argv) {
     Border border;
     border.Read(settingsPath);
     shaders.border = &border;
+#ifdef __ANDROID__
+    shaders.addBorder = [] { slug_app_tell(SLUG_APP_BORDER, 0); };
+#endif
     bool borderCut = false; // The menu is open, in the picture's place: nothing over it
     features[shaderAt] = shaders.Value();
     // HDR: the same way into the window, with or without a shader, but through a plain window: slug_hdr_menu.h
@@ -2124,7 +2147,8 @@ int main(int argc, char **argv) {
         }
     };
     auto touchLayer = [&]() {
-        touch.Allow(touchAt >= features.size() || features[touchAt] != 1);
+        // (the app on a phone draws buttons of its own)
+        touch.Allow(!slug::OnPhone() && (touchAt >= features.size() || features[touchAt] != 1));
         touch.Follow(touchMovementAt >= features.size() || features[touchMovementAt] == 0);
         int ow = 0, oh = 0;
         SDL_GetWindowSizeInPixels(window, &ow, &oh);
@@ -2941,6 +2965,7 @@ int main(int argc, char **argv) {
         buttonSetupCommand = static_cast<int>(menuConfig.commands.size());
         menuConfig.commands.push_back(buttonSetupRow);
         menuConfig.commands.push_back(buttonResetRow);
+        slug::PhoneCommands(menuConfig);
         shaders.Refresh(menuConfig);
         menu.Configure(menuConfig);
     };
@@ -3223,6 +3248,7 @@ int main(int argc, char **argv) {
         }
         if (std::getenv("SLUG_NOW")) {
             slug::Tidy(mc);
+            slug::Phone(mc);
         }
         shaders.Rows(mc, menu,
             static_cast<size_t>(std::find(rowFeature.begin(), rowFeature.end(), shaderAt) - rowFeature.begin()));
@@ -3442,6 +3468,12 @@ int main(int argc, char **argv) {
         // (and the touch controls' stick and first two buttons: port/touch.h)
         touch.Feed();
         touch.Read(true);
+#ifdef SLUG_ANDROID
+        // GunRun's own touch controls are keys (android/): Fire chooses, Jump goes back, Grenade is the next tab
+        if (keys[SDL_SCANCODE_Z] || keys[SDL_SCANCODE_X] || keys[SDL_SCANCODE_C]) {
+            return keys[SDL_SCANCODE_Z] ? 0u + recomp::kMenuConfirm : keys[SDL_SCANCODE_X] ? recomp::kMenuBack : recomp::kMenuTabNext;
+        }
+#endif
         return recomp::sdl::MenuHeld(keys, controls.pads, 2) | (keys[SDL_SCANCODE_A] ? recomp::kMenuConfirm : 0u) | touch.Menu();
     };
     // (Start and Select of one gamepad held together: they open the menu, and close it)
@@ -4038,6 +4070,9 @@ int main(int argc, char **argv) {
     // (the Scene export page's Show scenes folder: made if there is none yet, and opened in the file manager, as a
     // file:// link SDL hands the system)
     auto showFolder = [&](const std::string &folder) {
+#ifdef __ANDROID__
+        return slug_app_tell(SLUG_APP_GALLERY, 0); // (what is in it is put there: Media.java)
+#endif
         std::error_code error;
         std::filesystem::create_directories(std::filesystem::path(std::u8string(folder.begin(), folder.end())), error);
         std::string url = "file://";
@@ -4263,7 +4298,9 @@ int main(int argc, char **argv) {
     auto handleChosen = [&](const recomp::Menu::Chosen &chosen) {
         switch (chosen.kind) {
         case recomp::Menu::Chosen::Save:
-            if (saveState(menu.Slot())) {
+            if (const bool saved = saveState(menu.Slot()); saved && slug::OnPhone()) {
+                menu.Note("Saved."); // (as in 1, 2, X and 6)
+            } else if (saved) {
                 menu.Close();
             } else {
                 menu.Note("The state could not be saved.");
@@ -4297,6 +4334,7 @@ int main(int argc, char **argv) {
                     return;
                 }
                 buttonResetAsked = 0;
+                const recomp::Bindings before = bindings;
                 bindings = recomp::DefaultBindings(table.table);
                 if (std::getenv("SLUG_NOW")) { // The launcher's usual layout: port/bindings.h there
                     for (int action = 0; action < table.table.count; action++) {
@@ -4314,6 +4352,9 @@ int main(int argc, char **argv) {
                             if (name == "b4") bindings.pad[player][action] = {SDL_GAMEPAD_BUTTON_NORTH, -1};
                         }
                     }
+                }
+                if (slug::OnPhone()) { // (the keys are the touch controls')
+                    std::memcpy(&bindings.key, &before.key, sizeof bindings.key);
                 }
                 if (!settingsPath.empty()) {
                     recomp::Ini file(settingsPath);
@@ -6044,6 +6085,9 @@ int main(int argc, char **argv) {
         case SDL_EVENT_GAMEPAD_BUTTON_DOWN: case SDL_EVENT_GAMEPAD_BUTTON_UP: case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         case SDL_EVENT_MOUSE_MOTION: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_BUTTON_UP: case SDL_EVENT_MOUSE_WHEEL:
             break;
+        case SDL_EVENT_FINGER_DOWN: case SDL_EVENT_FINGER_MOTION: case SDL_EVENT_FINGER_UP:
+            if (!slug::OnPhone()) return false;
+            break;
         default:
             return false; // (a window's, a gamepad coming or going, quitting: as always)
         }
@@ -6171,6 +6215,7 @@ int main(int argc, char **argv) {
     recomp::sdl::IdleMouse idleMouse;
     // A save chosen on the launcher's Saves page: loaded once everything stands; not there: the usual start
     const char *slugLoad = std::getenv("SLUG_LOAD");
+    bool menuToldOpen = false; // (the app: slug_app.h)
     // Our launcher's settings, changed in the menu, all at once: another Screen (a moment after the last press, so the
     // choices can be gone through) or Play area (once the player has said Continue) ends the game with code 77, and the
     // go-between starts it again: state 0 is where the player was
@@ -6353,7 +6398,28 @@ int main(int argc, char **argv) {
                 }
             });
     };
+    // The app may not come back: the autosave now, written when this returns
+    const auto leaves = [&] {
+        controls.leaving = false;
+        const int mission = slugqol::Mission(SlugFacts(), board->ram.data());
+        if (!mission || booting || netOn || replaying || replayRun.playing || matches.playing || slugattack::On() ||
+            SlugQol("autosave", features) != 0 || board->featureWords[slugdebug::kOpened]) {
+            return;
+        }
+        qolSave(mission);
+        qolWriter.Wait();
+    };
+#ifdef __ANDROID__
+    std::function<void()> leavesNow = [&] { controls.reading ? void(controls.leaving = true) : leaves(); };
+    SDL_AddEventWatch(
+        [](void *now, SDL_Event *e) {
+            if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) (*static_cast<std::function<void()> *>(now))();
+            return true;
+        },
+        &leavesNow);
+#endif
     while (running) {
+        if (controls.leaving) leaves();
         if (slugMenu) {
             if (!menu.IsOpen() && !recomp::SlugAsking() && slugArea() == areaFirst) {
                 presetUndoSpeed = -1; // kept: the next visit's Cancel goes back to here
@@ -6477,6 +6543,13 @@ int main(int argc, char **argv) {
                 fprintf(stderr, "save %d could not be loaded\n", slot);
             }
         }
+        if (menu.IsOpen() != menuToldOpen) {
+            menuToldOpen = menu.IsOpen();
+            slug_app_tell(SLUG_APP_MENU, menuToldOpen);
+        }
+        const auto toolOn = [&](ToolkitFeature f) { return !slugattack::On() && features[FeatureIndex(f)] != 0; };
+        slug_app_tools(toolOn(ToolkitFeature::Rewind), toolOn(ToolkitFeature::PracticePoint),
+            toolOn(ToolkitFeature::FastForward), paused);
         idleMouse.Frame(menu.IsOpen() || buttonSetup.IsOpen() || crtPicture.IsOpen() || (net && (netScreen.MenuOpen() || netScreen.Typing())));
         if (matches.recording && matches.made.online && (!netOn || net.get() != matchNet)) {
             matchFinish(); // (the online session is over: its match kept)
@@ -6621,6 +6694,15 @@ int main(int argc, char **argv) {
                 steps += paused; // (only while it stands. Held: frame after frame)
             } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && hot == recomp::kHotRecord) {
                 replayAsk(e.key.mod & SDL_KMOD_SHIFT ? 2 : 1); // (F8: Record replay or its end; Shift+F8: Play replay)
+            } else if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && hot == recomp::kHotDebug) {
+                // (as the menu's Open debug menu, or why not)
+                if (slugattack::On()) {
+                    say(slugattack::NotHere());
+                } else if (!featureOn("debug_menu")) {
+                    say(slugdebug::kOpenOff);
+                } else {
+                    controls.makers.Ask();
+                }
             } else if (e.type == SDL_EVENT_KEY_DOWN && (hot == recomp::kHotSlower || hot == recomp::kHotFaster)) {
                 // (slower, faster: the menu's Speed row's speeds)
                 if (slugattack::On()) {

@@ -1,5 +1,8 @@
 #include "slug_crt.h"
 #include "metalslugxx_shade.h"
+#ifdef __ANDROID__
+#include "metalslugxx_extras.h"
+#endif
 
 #include <cstdlib>
 #include <filesystem>
@@ -121,6 +124,9 @@ void ReadShades() {
   g_list.open = [] { return g_wanted ? &g_shading : nullptr; };
   g_list.follow = Follow;
   g_list.border = &g_border;
+#ifdef __ANDROID__
+  g_list.addBorder = &TellAddBorder;
+#endif
   std::string only = REXCVAR_GET(shader);
   if (!only.empty() && recomp::shaders::PathOf(only).is_relative()) only = ProgramFolder() + only;
   g_list.Read(g_settings, only);

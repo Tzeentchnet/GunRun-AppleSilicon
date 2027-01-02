@@ -18,7 +18,8 @@ static SDL_Scancode t_key(int tool, int player) {
     static const SDL_Scancode usual[SLUG_BINDS] = {
         SDL_SCANCODE_R, SDL_SCANCODE_BACKSPACE, SDL_SCANCODE_BACKSLASH, SDL_SCANCODE_TAB, SDL_SCANCODE_RIGHTBRACKET,
         SDL_SCANCODE_F5, SDL_SCANCODE_F9, SDL_SCANCODE_F6, SDL_SCANCODE_F7, SDL_SCANCODE_UNKNOWN,
-        SDL_SCANCODE_P, SDL_SCANCODE_O, SDL_SCANCODE_F8, SDL_SCANCODE_F12, SDL_SCANCODE_F2, SDL_SCANCODE_F3};
+        SDL_SCANCODE_P, SDL_SCANCODE_O, SDL_SCANCODE_F8, SDL_SCANCODE_F12, SDL_SCANCODE_F2, SDL_SCANCODE_F3,
+        SDL_SCANCODE_UNKNOWN};
     const char *n = t_bind(tool, 0, player);
     if (!*n) return player ? SDL_SCANCODE_UNKNOWN : usual[tool];
     return SDL_GetScancodeFromName(n);
@@ -26,7 +27,7 @@ static SDL_Scancode t_key(int tool, int player) {
 
 static int t_pad(SDL_GameController *c, int tool, int player) {
     static const char *const usual[SLUG_BINDS] = {
-        "lefttrigger", "leftshoulder", "rightshoulder", "righttrigger", "rightstick", "", "", "", "", "", "", "", "", "", "", ""};
+        "lefttrigger", "leftshoulder", "rightshoulder", "righttrigger", "rightstick", "", "", "", "", "", "", "", "", "", "", "", ""};
     const char *n = t_bind(tool, 1, player);
     if (!*n) n = usual[tool];
     const SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(n);

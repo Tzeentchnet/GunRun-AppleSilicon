@@ -36,6 +36,7 @@ REXCVAR_DEFINE_INT32(fast_forward_key, 9, "Options", "Fast forward: Windows key 
 REXCVAR_DEFINE_INT32(pause_key, 80, "Options", "Pause: Windows key code, 0 = none");
 REXCVAR_DEFINE_INT32(step_key, 79, "Options", "Frame advance: Windows key code, 0 = none");
 REXCVAR_DEFINE_INT32(screenshot_key, 123, "Options", "Screenshot: Windows key code, 0 = none");
+REXCVAR_DEFINE_INT32(debug_key, 0, "Options", "Debug menu: Windows key code, 0 = none");
 REXCVAR_DEFINE_INT32(start_mission, 0, "Options", "Mission: 1 to 7, 0 = off").range(0, 7);
 REXCVAR_DEFINE_INT32(start_area, 0, "Options", "Part of the mission: area, 0 = its beginning").range(0, 9);
 REXCVAR_DEFINE_INT32(lives, 0, "Options", "Lives at the start and after a continue, 0 = the game's own").range(0, 99);
@@ -147,6 +148,11 @@ void Cheats() {
   }
 }
 
+#ifdef __ANDROID__
+constexpr bool kPhone = true;
+#else
+constexpr bool kPhone = false;
+#endif
 std::atomic<int> g_where{0};  // test: how far the step of a picture got
 void OnSwap() {
   ++g_swaps;
@@ -192,7 +198,10 @@ void OnSwap() {
     pause_was = pause;
     step_was = step;
     const bool menu = metalslugxx::MenuStep();
-    const bool hold = menu || paused || advance || metalslugxx::CountdownHolds() || (REXCVAR_GET(pause_unfocused) && rex::options::away);
+    const bool hold = menu || paused || advance || metalslugxx::CountdownHolds() || ((kPhone || REXCVAR_GET(pause_unfocused)) && rex::options::away);
+#ifdef __ANDROID__
+    metalslugxx::TellTools(!metalslugxx::AttackOn() && rex::cvar::GetFlagByName("fast_forward") == "true", paused || advance);
+#endif
     if (rex::options::held.exchange(hold) != hold) {
       REXLOG_INFO("options: {}", hold ? "paused" : "goes on");
       if (hold) {  // the pads must not go on shaking; the game asks again with its next step

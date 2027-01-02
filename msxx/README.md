@@ -23,6 +23,12 @@ They are the places in the game that call the code in `game/`, so XX can't be bu
 Also not in here: the translated program, which is made from your own copy, the finished recorder library, and the tables that
 say how the scenery at the sides is put together. Without the tables the sides stay empty beyond the end of a level's map.
 
+## Android
+
+`android/build.sh` builds the same sources for a phone. Apply `android/rexglue-android.patch` after `rexglue.patch`. Our
+changes to `metalslugxx/` are missing here too, so it can't be built from this repository alone. The app itself is in
+`../android`: `GameXXActivity.java` and `XxFiles.java`.
+
 ## Licence
 
 `rexglue.patch` changes files of ReXGlue, which are under the BSD 3-Clause licence

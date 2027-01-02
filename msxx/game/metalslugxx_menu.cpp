@@ -40,6 +40,12 @@
 #include "metalslugxx_screenshot.h"
 #include "metalslugxx_settings.h"
 #include "metalslugxx_shade.h"
+#ifdef __ANDROID__
+#include <SDL3/SDL_system.h>
+#include <SDL3/SDL_version.h>
+#include "slug_app.h"
+#include "slug_finger.h"
+#endif
 
 REXCVAR_DEFINE_INT32(resume_countdown, 0, "Options", "Countdown after the menu, in seconds").range(0, 5);
 
@@ -123,6 +129,44 @@ uint32_t g_width = 0, g_height = 0, g_version = 0;
 struct MouseEvent { recomp::MenuMouse what; float x, y; };
 std::vector<MouseEvent> g_mouse;
 
+#ifdef __ANDROID__
+// A finger on the menu (slug_finger.h, as in the other games): a tap is a click, sliding goes through the rows
+float g_place[5] = {0, 0, 0, 0, 1};  // the window's size, and where the menu's picture is in it and how large (g_shared)
+void Finger(int what, long long finger, float x, float y) {
+  if (!g_open) return;
+  std::lock_guard lock(g_shared);
+  const float u = (x * g_place[0] - g_place[2]) / g_place[4], v = (y * g_place[1] - g_place[3]) / g_place[4];
+  slug_finger(what, finger, u, v, float(g_height), [](int does, float px, float py) {
+    static_assert(int(recomp::MenuMouse::Click) == SLUG_FINGER_TAPS && int(recomp::MenuMouse::WheelUp) == SLUG_FINGER_ROW_BEFORE && int(recomp::MenuMouse::WheelDown) == SLUG_FINGER_ROW_AFTER);
+    if (g_mouse.size() < 64) g_mouse.push_back({recomp::MenuMouse(does), px, py});
+    return 0;
+  });
+}
+// The rows that mean nothing on a phone: the app always fills the screen, and Android stops the game when another app is in front
+bool NotHere(const std::string& title) {
+  for (const char* one : {"Full screen", "V-Sync", "Pause when you switch away", "Mute in the background", "Esc closes the game"}) if (title == one) return true;
+  return false;
+}
+// HDR is hidden where the phone's screen has none, unless it was turned on: then its row says why the picture is the normal one
+bool NoHdrHere() {
+  const char* has = std::getenv("SLUG_HDR");
+  return !(has && *has == '1') && rex::cvar::GetFlagByName("hdr") == "false";
+}
+}  // namespace
+void TellTools(bool fast, bool stopped) {
+  static int told = 0;
+  const int now = (fast ? SLUG_APP_FAST : 0) | (stopped ? SLUG_APP_STOPPED : 0);
+  if (now == told || !g_host.ui) return;
+  told = now;
+  g_host.ui([now] { slug_app_tell(SLUG_APP_TOOLS, now); });
+}
+void TellAddBorder() {
+  if (g_host.ui) g_host.ui([] { slug_app_tell(SLUG_APP_BORDER, 1); });
+}
+namespace {
+void TellApp(bool open) { slug_app_tell(SLUG_APP_MENU, open); }  // (only on the window's thread)
+#endif
+
 class MenuView : public rex::ui::ImGuiDialog {
  public:
   explicit MenuView(rex::ui::ImGuiDrawer* drawer, rex::ui::ImmediateDrawer* maker) : ImGuiDialog(drawer), maker_(maker) {}
@@ -148,6 +192,10 @@ class MenuView : public rex::ui::ImGuiDialog {
     list->AddImage(reinterpret_cast<ImTextureID>(texture_.get()), a, ImVec2(a.x + width_ * s, a.y + height_ * s));
     const float x = (io.MousePos.x - a.x) / s, y = (io.MousePos.y - a.y) / s;
     std::lock_guard lock(g_shared);
+#ifdef __ANDROID__
+    const float place[] = {io.DisplaySize.x, io.DisplaySize.y, a.x, a.y, s};
+    std::copy(std::begin(place), std::end(place), g_place);
+#endif
     const auto add = [&](recomp::MenuMouse what) { if (g_mouse.size() < 64) g_mouse.push_back({what, x, y}); };
     if (x != x_ || y != y_) add(recomp::MenuMouse::Move);
     x_ = x;
@@ -192,6 +240,11 @@ void Configure(bool opening = true) {
   for (const std::string& boss : slugboss::BossNames(slugboss::kXx)) c.commands.push_back({SLUG_RUSH_TITLE, boss, SLUG_RUSH_ONE_WORDS});
   g_makers = int(c.commands.size());
   c.commands.push_back({"Debug", "Open debug menu", "Works during a mission. A chooses, B goes back. The first row closes it."});
+#ifdef __ANDROID__
+  const bool no_hdr = NoHdrHere();
+  for (auto& f : c.features) if (NotHere(f.title) || (no_hdr && (f.title == "HDR" || f.category == "HDR settings"))) f.category = kHidden;
+  for (auto& one : c.commands) if (NotHere(one.title)) one.category = kHidden;
+#endif
   c.value = [](size_t i) { return Now(i); };
   c.setValue = [](size_t i, int v) { Set(i, v); };
   c.defaultValue = [](size_t) { return 0; };
@@ -199,6 +252,9 @@ void Configure(bool opening = true) {
   c.pages.push_back({SLUG_RUSH_TITLE, "Game", SLUG_RUSH_PAGE_WORDS, false});
   c.pages.push_back({"Hit boxes", "Training", "What can hit what.", false, {MenuRow::ResetPage}});
   c.pages.push_back({"Debug", "Training", "The makers' own tools for testing the game.", false, {MenuRow::ResetPage}});
+#ifdef __ANDROID__
+  if (!no_hdr)
+#endif
   c.pages.push_back({"HDR settings", "Display", "How bright and strong the HDR picture is.", false, {MenuRow::ResetPage}});
   // The rows' order on a page, by name; those not named come after them, and Reset all is last, below a line
   for (recomp::MenuPage& p : c.pages) {
@@ -251,7 +307,8 @@ unsigned Held(bool* opener) {
   if (!rex::options::away) {
     const auto key = [&](int k, unsigned bit) { if (Down(k)) keys |= bit; };
     key(VK_UP, recomp::kMenuUp); key(VK_DOWN, recomp::kMenuDown); key(VK_LEFT, recomp::kMenuLeft); key(VK_RIGHT, recomp::kMenuRight);
-    key(VK_RETURN, recomp::kMenuConfirm); key(VK_SPACE, recomp::kMenuConfirm); key(VK_BACK, recomp::kMenuBack);
+    if (!Down(VK_MENU)) key(VK_RETURN, recomp::kMenuConfirm);  // (Alt+Enter is full screen)
+    key(VK_SPACE, recomp::kMenuConfirm); key(VK_BACK, recomp::kMenuBack);
     key('Q', recomp::kMenuTabPrev); key('E', recomp::kMenuTabNext); key(VK_DELETE, recomp::kMenuDefault);
     *opener |= Down(VK_ESCAPE) || Down(0x70);  // (F1)
     auto* input = static_cast<rex::input::InputSystem*>(g_host.runtime()->input_system());
@@ -305,6 +362,9 @@ bool OpenMenu() {
   g_open = true;
   if (g_host.pointer) g_host.pointer(true);
   g_host.ui([] {
+#ifdef __ANDROID__
+    TellApp(true);
+#endif
     if (!g_view && g_host.drawer && g_host.maker()) g_view = std::make_unique<MenuView>(g_host.drawer, g_host.maker());
   });
   REXLOG_INFO("menu: open");
@@ -372,6 +432,11 @@ bool MenuStep() {
   next = Clock::now() + std::chrono::milliseconds(16);
   bool opener = false;
   unsigned held = Held(&opener);
+  // F11 and Alt+Enter: full screen, or the window again, and the row goes along (the window does Alt+Enter itself on Windows)
+  static bool full_was = true;
+  const bool full = !rex::options::away && !slug_crt_on() && (Down(0x7A) || (Down(VK_MENU) && Down(VK_RETURN)));
+  if (full && !std::exchange(full_was, full)) Set(RowAt("fullscreen"), !Now(RowAt("fullscreen")));
+  full_was = full;
   const std::string test = g_host.test.exchange(0) ? g_host.test_keys() : "";
   const bool pressed = opener && !opener_was;
   opener_was = opener;
@@ -407,6 +472,18 @@ bool MenuStep() {
       const char* at = std::strchr("udlrc", k);
       if (at && !answer) answer = AttackButtons(1u << (at - "udlrc")), AttackButtons(0);
     }
+#ifdef __ANDROID__
+    {  // (its two buttons are side by side at the bottom: Play again, Back to the title)
+      std::lock_guard lock(g_shared);
+      for (const MouseEvent& m : std::exchange(g_mouse, {})) {
+        if (answer || m.what != recomp::MenuMouse::Click || m.y < float(g_height) / 2) continue;
+        AttackButtons(m.x < float(g_width) / 2 ? 4 : 8);
+        AttackButtons(0);
+        answer = AttackButtons(16);
+        AttackButtons(0);
+      }
+    }
+#endif
     if (answer) {
       g_again = answer != 1 ? 1 : AttackRush() ? 5 + AttackOnly() : AttackTimed() ? 4 : 2;
       REXLOG_INFO("score attack: {}", answer == 1 ? "play again" : "back to the title");
@@ -479,7 +556,12 @@ bool MenuStep() {
       if (chosen.id == 4) g_again = 2, g_host.close();
       if (chosen.id == 5) g_again = 4, g_host.close();
       if (chosen.id >= 10 && int(chosen.id) != g_makers) g_again = 5 + chosen.id - 10, g_host.close();
-      if (chosen.id == 3) CaptureFolder(); else g_menu.Close();
+#ifdef __ANDROID__
+      if (chosen.id == 3) g_host.ui([] { slug_app_tell(SLUG_APP_GALLERY, 1); });  // (the phone's own app for pictures)
+#else
+      if (chosen.id == 3) CaptureFolder();
+#endif
+      else g_menu.Close();
       break;
     case recomp::Menu::Chosen::Reset: g_again = 1; g_host.close(); break;
     case recomp::Menu::Chosen::ResetOptions:
@@ -503,7 +585,12 @@ bool MenuStep() {
     StartCountdown(s);
     g_host.fps_counter(true);
   }
-  g_host.ui([] { g_view.reset(); });
+  g_host.ui([] {
+#ifdef __ANDROID__
+    TellApp(false);
+#endif
+    g_view.reset();
+  });
   if (g_host.pointer) g_host.pointer(false);
   return true;
 }
@@ -513,6 +600,9 @@ void StartMenu(MenuHost host, int shape) {
   g_host.fullscreen = host.fullscreen; g_host.fps_counter = host.fps_counter; g_host.pointer = host.pointer; g_host.drawer = host.drawer;
   if (g_host.pointer) g_host.pointer(false);
   g_shape_next = shape;
+#ifdef __ANDROID__
+  rex::options::on_finger = &Finger;
+#endif
 }
 void EndMenu() { g_view.reset(); }
 int MenuShape() { return g_shape_next; }
@@ -557,6 +647,10 @@ void LoadOptions() {
 void StartAgain() {
   if (!g_again) return;
   if (const char* file = std::getenv("MSXX_AGAIN_FILE"); file && *file) {
+#ifdef __ANDROID__
+    // (Setup.java: the number tells the first screen to start it again, the word below says how)
+    if (const char* app = std::getenv("GUNRUN_AGAIN")) std::ofstream(app, std::ios::trunc) << (g_again == 2 ? 78 : g_again == 4 ? 80 : 77);
+#endif
     if (g_again > 5) return void(std::ofstream(file, std::ios::trunc) << "bossrush" << g_again - 5 << "\n");
     std::ofstream(file, std::ios::trunc) << (g_again == 2 ? "attack\n" : g_again == 4 ? "speedrun\n" : g_again == 5 ? "bossrush\n" : g_again == 3 ? "begin\n" : "again\n");
     return;

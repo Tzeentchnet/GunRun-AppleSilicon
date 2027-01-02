@@ -109,10 +109,16 @@ void* Symbol(void* library, const char* name) { return reinterpret_cast<void*>(G
 #else
 #ifdef __APPLE__
 constexpr char kLibrary[] = "librashader.dylib";
+#elif defined(__ANDROID__)
+constexpr char kLibrary[] = "liblibrashader.so";
 #else
 constexpr char kLibrary[] = "librashader.so";
 #endif
 void* Load() {
+#ifdef __ANDROID__
+  const std::filesystem::path exe = "/";  // (one of the app's own libraries: found by its name)
+  void* library = dlopen(kLibrary, RTLD_NOW | RTLD_LOCAL);
+#else
 #ifdef __APPLE__
   const auto exe = rex::filesystem::GetExecutablePath();
 #else
@@ -120,6 +126,7 @@ void* Load() {
   const auto exe = std::filesystem::read_symlink("/proc/self/exe", none);
 #endif
   void* library = dlopen((exe.parent_path() / kLibrary).c_str(), RTLD_NOW | RTLD_LOCAL);
+#endif
   if (!library) {
     const char* why = dlerror();  // (an older system than it was made for, as a rule)
     REXLOG_ERROR("shader: {}", why ? why : "?");
@@ -203,6 +210,8 @@ bool ShadesAvailable(std::string& why) {
   why = slug::WhyNoShaderLibrary((std::filesystem::path(exe).parent_path() / L"").wstring());
 #elif defined(__APPLE__)
   why = "Shaders need a newer macOS than this one, or librashader.dylib is missing beside the game.";
+#elif defined(__ANDROID__)
+  why = "This phone can't load the shader library.";
 #else
   why = "Shaders need a newer Linux than this one, or librashader.so is missing beside the game.";
 #endif

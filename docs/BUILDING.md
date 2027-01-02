@@ -66,6 +66,33 @@ Compiling all seven takes about an hour. What the translator writes is made from
 A few pieces of code in 2, 2 Turbo, 4 and 5 are not translated. The programs run them through a built-in 68000 emulator
 (Musashi in 2, neogecomp's own in 4 and 5).
 
+## Linux on ARM64
+
+The same tools on the same Windows computer also build for Linux on 64-bit ARM. Translate the games as above. You need two
+more things:
+
+- The headers and libraries of Steam Runtime 3 for ARM64, from Valve's `steamrt3c` SDK sysroot. We used build
+  3c.0.20261110.268876. `SLUG_SYSROOT` says where they are.
+- SDL 2, which 1, 2, 2 Turbo and X use. That SDK only has the version that runs on top of SDL 3. Build SDL 2.32.8 from
+  its source for `aarch64-linux-gnu` with the SDK's headers. Put its headers into `include/SDL2` and the library into
+  `lib/libSDL2-2.0.so.0` of one folder, and set `SLUG_LINUX_SDL2` to that folder. Ours has X11 and KMSDRM, no Wayland.
+
+Then set `SLUG_TARGET=linux` and `SLUG_ARCH=arm64`. The scripts are the same as for the other systems:
+
+    python ready/objects.py
+    python tools/build_all.py 1 2 2t x 3 4 5 launcher slug-go
+
+The programs are in `slug-private/linux-arm64/out`.
+
+Metal Slug 6 is built with `SYSTEM=linux SLUG_ARCH=arm64 ms6/build.sh OUT`, and XX with
+`SYSTEM=linux ARCH=arm64 msxx/build.sh OUT`, in the places their README files name. For XX, `XX_SDK` says where the SDK is.
+
+Shaders need librashader 0.12.1, built from its source for `aarch64-unknown-linux-gnu` with its C API. Put it beside the
+games as `librashader.so`.
+
+The programs run with memory pages of 4, 16 and 64 KB. We have no such computer, so we could only build them, not play
+them.
+
 ## On a Mac
 
 All nine games and the launcher, on a Mac with Apple silicon. The programs run on macOS 12 or newer. XX needs 13.3, and
@@ -107,9 +134,8 @@ the Windows results:
 6 is drawn by the graphics card, so its pictures aren't the same as the Windows ones to the last pixel: look at them
 yourself. Its memory, sound and saves have to be the same.
 
-The app is `slug-private/out/mac/GunRun.app`. Put your ROMs in a folder named `roms` beside it. If it lies in
-Documents, on the Desktop or in Downloads, macOS asks once whether GunRun may read there, and again after every new
-build.
+The app is `slug-private/out/mac/GunRun.app`. Put your ROMs in a folder named `roms` beside it. If it lies in Documents,
+on the Desktop or in Downloads, macOS asks once whether GunRun may read there, and again after every new build.
 
 If `xcrun` says it can't find an SDK, look whether `SDKROOT` is set but empty, and `unset` it.
 
@@ -134,12 +160,6 @@ XX draws with Vulkan, which a Mac only has through MoltenVK. Homebrew has it as 
 `mac_check.py` plays XX in a window, without sound, for a minute and a half. Camera, clock, score and every object's
 place have to be the same as on Windows after each of 1890 steps.
 
-### ROMs as .neo files
-
-`python tools/neo.py FOLDER` makes the zips GunRun needs from `.neo` files of 1 to 5 and X and puts them into `roms/`.
-It compares every chip with the list in [ROMS.md](ROMS.md). `neogeo.zip` isn't in a `.neo` file, so you need that one
-as well.
-
 ## Metal Slug 6 and XX
 
 `ms6/` and `msxx/` hold our part and a patch for the project each is built from. Their README files say which version to
@@ -148,17 +168,52 @@ changes is missing here for now.
 
 ## Android: Metal Slug 1, 2 and X
 
-This is experimental, and there is no download: you build it from your own ROMs. It makes the games' libraries for
-64-bit ARM. The app around them comes later.
+This is experimental, and there is no download: you build the app from your own ROMs, for phones and tablets with
+64-bit ARM and Android 10 or newer.
 
 You need the Android NDK (26) and SDL 2, built for `arm64-v8a`. Put into `slug-private/sdk/android`:
 
 - `SDL2/include/SDL2` and `SDL2/lib/libSDL2.so`
+- `SDL2/java`: the folder `android-project/app/src/main/java` of the same SDL 2 release
 - `SDL3/include`, from SDL 3's source
+- For 3: `SDL3/lib/libSDL3.so` and `SDL3/java`. SDL 2 and SDL 3 have Java classes with the same names, so in SDL 3's
+  source, rename the package `org.libsdl.app` to `org.libsdl3.app` first (also written `org/libsdl/app` and
+  `org_libsdl_app`)
 
 Set `SLUG_TARGET=android`, and `SLUG_LLVM` to the NDK's `toolchains/llvm/prebuilt/<host>/bin`. Translate the games
 without `SLUG_TARGET`, as above. Then `ready/objects.py` and `games12/build.py` make `libmslug.so`, `libmslug2.so` and
 `libmslugx.so` in `slug-private/android-arm64/out`.
+
+Metal Slug 6 is built with `SYSTEM=android ms6/build.sh OUT` ([ms6/android/README.md](../ms6/android/README.md)). Put its three
+libraries into the same `out` folder.
+
+Metal Slug XX is built like the Linux one ([msxx/README.md](../msxx/README.md)), then with `msxx/android/build.sh SRC OUT`,
+whose head says what it needs. Put its four libraries into the same `out` folder, and the tables of its scenery into
+`out/xx`.
+
+The app is made from those that are there. This needs a JDK, Python's Pillow, and the Android SDK with its
+build-tools and a platform:
+
+    SLUG_ANDROID_HOME=<Android SDK> python tools/android_apk.py
+
+Shaders need librashader 0.12.1, built from its source for `aarch64-linux-android` with its C API, and the NDK's
+`libc++_shared.so`. Put them beside the games as `liblibrashader.so` and `libc++_shared.so`.
+
+Without `SLUG_ANDROID_KEY` the app is signed with a test key. An update has to be signed with the same key as the app
+before it, so for one you give out, set it to a folder with your `gunrun-release.keystore` (PKCS12, alias `gunrun`)
+and its `password.txt`.
+
+The settings, missions and bosses of its first screen are in `android/assets/rows.txt`, made from the PC's own lists.
+After a change to one of them, make it again:
+
+    SLUG_PC=<folder of the PC's GunRun> python tools/android_rows.py
+
+`GunRun.apk` is then in the same folder. It holds translated code, so please keep it to yourself. On the phone, the app
+asks for your ROM sets once.
+
+The app does for the games what the launcher does on a PC (`Setup.java`, as in `launcher/slug/go.cpp`), so they open the
+same menu. `SLUG_PHONE` leaves out what a phone has no use for (`shared/slug_phone.h`) and makes the menu's words fit
+fingers. Set it on a PC to see the same menu there.
 
 With `SLUG_INTERPRETED=1`, `games12/build.py 1` needs no ROMs and no translated code. The game then runs on the 68000
 emulator, and Full width is the same as Widescreen.

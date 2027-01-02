@@ -70,7 +70,7 @@ static bool steam_pad_load(void) {
 static bool steam_pad_ours(Uint16 vendor, Uint16 product) {
     if (vendor != 0x28de) return false;
     if (product >= 0x1302 && product <= 0x1305) return true; // 2026, by cable, Bluetooth and its puck
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__APPLE__)
     if (product == 0x1102 || product == 0x1105 || product == 0x1106 || product == 0x1142) return true; // 2015
 #endif
     return false; // (on Linux the system itself makes a gamepad of the one of 2015)

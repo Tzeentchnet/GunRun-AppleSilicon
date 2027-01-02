@@ -431,6 +431,13 @@ void qol_amend(void) { /* The frame just run was run again with later controls *
     });
 }
 
+void qol_leaves(const uint32_t *fb) {
+    const int mission = slugqol::Mission(Game(), bus_wram());
+    if (!mission || Watched() || !Autosaves()) return;
+    Autosave(fb, mission);
+    Finish();
+}
+
 void qol_lost(void) {
     fight.Lost();
     bossNow = {};

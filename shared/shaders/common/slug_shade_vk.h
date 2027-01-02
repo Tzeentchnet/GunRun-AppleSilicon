@@ -26,6 +26,8 @@
 #include "../../../lib/vulkan/vulkan/vulkan.h"
 #ifdef __linux__
 #include "slug_vk_linux.h"
+#elif defined(__APPLE__)
+#include "slug_vk_mac.h"
 #endif
 
 #include "../third_party/librashader.h"
@@ -112,6 +114,10 @@ inline VkResult MakeSurface(PFN_vkGetInstanceProcAddr get, VkInstance instance, 
 }
 #elif defined(__linux__) // slug_vk_linux.h
 #define kSurfaceExtension slugvk::SurfaceExtension(window)
+using slugvk::Entry;
+using slugvk::MakeSurface;
+#elif defined(__APPLE__) // slug_vk_mac.h
+constexpr const char *kSurfaceExtension = slugvk::kMetalSurface;
 using slugvk::Entry;
 using slugvk::MakeSurface;
 #else // No surface: OpenGL draws
@@ -818,6 +824,9 @@ public:
         }
         if (surface_ && DestroySurfaceKHR) {
             DestroySurfaceKHR(instance_, surface_, nullptr);
+#ifdef __APPLE__
+            slugvk::Gone(surface_);
+#endif
         }
         if (instance_ && DestroyInstance) {
             DestroyInstance(instance_, nullptr);
@@ -1402,6 +1411,9 @@ private:
     }
 
     void Tell() { // slug_hdr_vk.cpp's Metadata
+#ifdef __APPLE__
+        return;
+#endif
         if (!light_ || !SetHdrMetadataEXT || Pretend() || (peak_ == saidPeak_ && paper_ == saidPaper_)) {
             return;
         }
@@ -1685,6 +1697,11 @@ private:
         info.imageArrayLayers = 1;
         info.imageUsage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         info.preTransform = can.currentTransform;
+#ifdef __ANDROID__ // The phone turns it: our picture stands as the window does
+        if (can.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
+            info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+        }
+#endif
         info.compositeAlpha = can.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
             ? VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR
             : static_cast<VkCompositeAlphaFlagBitsKHR>(

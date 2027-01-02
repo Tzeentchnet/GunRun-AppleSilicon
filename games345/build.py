@@ -20,6 +20,7 @@ import slugbuild
 import calls
 
 LINUX, MAC = slugbuild.LINUX, slugbuild.MAC
+ANDROID = slugbuild.ANDROID  # (tools/android.py)
 SOURCE = slugbuild.S
 PRIVATE = slugbuild.P
 OBJECTS = slugbuild.OBJECTS
@@ -66,6 +67,7 @@ WINDOWS_LIBRARIES = [
 ]
 # The SDK's libSDL3.so.0 goes beside the programs
 LINUX_LIBRARIES = ['-lSDL3', '-lz', '-lpthread', '-ldl', '-lm']
+ANDROID_LIBRARIES = [slugbuild.SDL3 / 'lib/libSDL3.so', '-lz', '-ldl', '-lm'] if ANDROID else []
 MAC_LIBRARIES = [slugbuild.SDL3 / 'lib/libSDL3.0.dylib', '-lz'] if MAC else []
 
 
@@ -154,6 +156,15 @@ def build_game(number):
         border, hdr, *late, code,
     ]
     machine = [library('neogecomp_machine'), library('neogecomp_gen')]
+    if ANDROID:
+        # A library, lib<program>.so, beside SDL 3's own in the app (android/): the activity loads both and calls SDL_main
+        start = build.cc('lib/neogecomp/port/android.cpp', PLAYER_FLAGS)
+        return build.link([
+            *OPTIMIZE, sides_begin, state_begin, main, start, *engine_objects(ENGINE_FIRST), shading,
+            *engine_objects(ENGINE_SECOND), video, sides_end, state_end, *ours,
+            '-Wl,--start-group', library('neogecomp_game'), *machine, library('neogecomp_game_config'),
+            library('video_encoders'), library('recomp_archive'), '-Wl,--end-group', *ANDROID_LIBRARIES,
+        ])
     if LINUX:
         # The marks stand before and behind the sides' variables: tools/linux.py. No icon
         return build.link([

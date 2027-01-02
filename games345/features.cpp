@@ -100,8 +100,8 @@ namespace {
              "the same with any.",
 #ifdef __APPLE__
              // (Light is the default on a Mac: Full takes 4 to 5 W there, on machines with a battery and often no fan,
-             // and Light under 1 W, with the pictures nearly as even. docs/MAC_FEATURES.md. Full's id is another here:
-             // before, a file could have "full" without the player having chosen it, and is read as the default now)
+             // and Light under 1 W, with the pictures nearly as even. Full's id is another here: before, a file could
+             // have "full" without the player having chosen it, and is read as the default now)
              0, {"Light", "Full", "Off"}, {"light", "busy", "rest"}, {"", "rest"}},
 #else
              0, {"Full", "Light", "Off"}, {"full", "light", "rest"}, {"", "rest", "full"}},

@@ -19,6 +19,7 @@ const char *lag_words(void);
 const char *lag_note(void);
 extern int lag_speed_wanted;
 extern int ng_screen_w;
+void window_add_border(void); // (window.c, for the app)
 }
 #include "slug_shader_menu.h"
 
@@ -76,6 +77,9 @@ ShaderList &Shaders() {
         list.Read(display.path);
         display.border.Read(display.path);
         list.border = &display.border;
+#ifdef __ANDROID__
+        list.addBorder = window_add_border;
+#endif
         list.hdr.window = [] { return port::Shading::Native(shown); };
         if (!display.path.empty()) {
             recomp::Ini ini(display.path);
@@ -149,6 +153,11 @@ void shade_attributes(int on) {
         SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
         SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
         SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+#ifdef __ANDROID__
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+        SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+#endif
     }
 }
 

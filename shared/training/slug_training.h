@@ -47,6 +47,7 @@ int slug_train_quiet(void);     /* No sound for this frame */
 size_t slug_train_sound(int16_t *io, size_t count, size_t room, int ran, long waiting);
 int slug_train_loud(void);      /* That is heard although slug_train_quiet() */
 int slug_train_stopped(void);   /* P / Frame advance */
+void slug_train_makers(void);   /* The Debug menu hotkey: as the row Open debug menu, or says why not */
 
 /* ---- what the window gives ---- */
 typedef struct {

@@ -336,8 +336,9 @@ inline constexpr BindAction kHotActions[] = {
     {"screenshot", "Screenshot", {SDL_SCANCODE_F12}, {}},
     {"test", "Test button", {SDL_SCANCODE_F2}, {}},
     {"service", "Service button", {SDL_SCANCODE_F3}, {}},
+    {"debug_menu", "Debug menu", {}, {}}, // (nothing until the player gives it a key)
 };
-enum HotAction { kHotPause, kHotStep, kHotSlower, kHotFaster, kHotRecord, kHotShot, kHotTest, kHotService, kHotActionCount };
+enum HotAction { kHotPause, kHotStep, kHotSlower, kHotFaster, kHotRecord, kHotShot, kHotTest, kHotService, kHotDebug, kHotActionCount };
 inline bool KeyOnly(const char *name) {
     for (const BindAction &one : kHotActions) {
         if (std::strcmp(one.name, name) == 0) {

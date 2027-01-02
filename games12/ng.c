@@ -945,5 +945,10 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
     platform_shutdown();
     video_shutdown();
     audio_shutdown();
-    return slug_train_exit(0) ? slug_train_exit(0) : window_wants_restart() ? 77 : 0;
+    const int code = slug_train_exit(0) ? slug_train_exit(0) : window_wants_restart() ? 77 : 0;
+#ifdef __ANDROID__
+    extern void window_tell_end(int code);
+    window_tell_end(code);
+#endif
+    return code;
 }

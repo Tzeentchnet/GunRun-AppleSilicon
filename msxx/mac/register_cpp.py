@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """The translated game's list of functions as a table (msxx/build.sh, after the translation).
 
-The translator writes it as one function of 46,000 calls, which Apple's compiler needs seven minutes for, optimized or not. The
-same list as a table, gone through once, takes a second.
+The translator writes it as one function of 46,000 calls, which Apple's compiler needs seven minutes for, optimized or
+not. The same list as a table, gone through once, takes a second.
 """
 import pathlib
 import re

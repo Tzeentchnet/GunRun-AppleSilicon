@@ -1,6 +1,7 @@
 #include "buttons6.h"
 #include "button_panel.h"
 #include "menu_buttons.h"
+#include "phone6.h"
 #include "launcher/src/bindings.h"
 #include <cctype>
 #include <cstdio>
@@ -20,7 +21,7 @@ const recomp::BindAction ACTIONS[N] = {
 	{"b4", "Change weapon", {SDL_SCANCODE_V, SDL_SCANCODE_K}, {{SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, -1}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, -1}}},
 	{"b5", "Slug attack", {SDL_SCANCODE_B, SDL_SCANCODE_L}, {{SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, -1}, {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, -1}}},
 	{"start", "Start", {SDL_SCANCODE_1, SDL_SCANCODE_2}, {{SDL_GAMEPAD_BUTTON_START, -1}, {SDL_GAMEPAD_BUTTON_START, -1}}},
-	{"coin", "Coin", {SDL_SCANCODE_5, SDL_SCANCODE_6}, {{}, {}}}};
+	{"coin", "Coin", {PHONE_OR(SDL_SCANCODE_3, SDL_SCANCODE_5), SDL_SCANCODE_6}, {{}, {}}}};
 const recomp::BindTable TABLE = {ACTIONS, N, 2};
 // The training tools, by the names of the launcher's Controllers page (6 has both shoulders itself: going back is the left stick's click here, setting the point the left trigger)
 constexpr int T = 5;

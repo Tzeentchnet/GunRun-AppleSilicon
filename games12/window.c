@@ -223,6 +223,12 @@ static void screen_say(SDL_Renderer *ren) {
         ren && !SDL_GetRendererInfo(ren, &is) ? is.name : "(none)");
 }
 #endif
+#ifdef __ANDROID__
+// SDL 2 gives every window there to OpenGL, and Vulkan can't show HDR in such a one.
+static void window_for_hdr(int hdr) { SDL_SetHint(SDL_HINT_VIDEO_EXTERNAL_CONTEXT, hdr ? "1" : "0"); }
+#else
+#define window_for_hdr(hdr) ((void)0)
+#endif
 // The game starts with a shader chosen: its window is made for it at once. Returns 0 if it has to do without one.
 static int shade_start(const char *title, int full) {
     window_settings_load(NULL); // Read again when the game starts
@@ -238,8 +244,10 @@ static int shade_start(const char *title, int full) {
     for (int kind = shade_wanted(), was = 0, n = 0; kind && (kind != was || (kind == 2 && n < 2));
         was = kind, kind = shade_wanted(), n++) {
         shade_attributes(kind == 1);
+        window_for_hdr(kind == 2);
         s_win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, wide, high,
             (full ? SDL_WINDOW_FULLSCREEN_DESKTOP : SDL_WINDOW_RESIZABLE) | (kind == 1 ? SDL_WINDOW_OPENGL : 0));
+        window_for_hdr(0);
         if (s_win && shade_open(s_win, kind == 2) && shade_load(0)) return s_gl = kind;
         shade_close();
         if (s_win) SDL_DestroyWindow(s_win);
@@ -250,6 +258,40 @@ static int shade_start(const char *title, int full) {
     return 0;
 }
 
+#ifdef __ANDROID__
+// SDL has one window at a time there, so the old one goes first. By gl: for a shader (1, OpenGL ES), for HDR (2).
+// Without either, or if it can't be had (then 0 comes back): SDL's renderer.
+static int shade_window(int gl) {
+    const Uint32 full = SDL_GetWindowFlags(s_win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
+    SDL_Texture **const all[] = {&s_menu_tex, &s_layer_tex, &s_words_tex, &s_tex};
+    shade_close();
+    for (int i = 0; i < 4; i++) {
+        if (*all[i]) SDL_DestroyTexture(*all[i]);
+        *all[i] = NULL;
+    }
+    if (s_ren) SDL_DestroyRenderer(s_ren);
+    s_ren = NULL;
+    for (s_gl = gl;; s_gl = 0) {
+        if (s_win) SDL_DestroyWindow(s_win);
+        shade_attributes(s_gl == 1);
+        window_for_hdr(s_gl == 2);
+        s_win = SDL_CreateWindow("GunRun", 0, 0, 1280, 800,
+            (full ? full : SDL_WINDOW_RESIZABLE) | (s_gl == 1 ? SDL_WINDOW_OPENGL : 0));
+        window_for_hdr(0);
+        if (!s_gl) break;
+        const int fine = s_win && shade_open(s_win, s_gl == 2) && shade_load(0);
+        shade_attributes(0);
+        if (fine) return 1;
+        shade_close();
+    }
+    if (s_win) s_ren = SDL_CreateRenderer(s_win, -1, SDL_RENDERER_ACCELERATED);
+    if (s_win && !s_ren) s_ren = SDL_CreateRenderer(s_win, -1, SDL_RENDERER_SOFTWARE);
+    if (s_ren)
+        s_tex =
+            SDL_CreateTexture(s_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, ng_screen_w, NG_SCREEN_H);
+    return s_tex != NULL && !gl;
+}
+#else
 // Puts another window in this one's place: for a shader (gl 1, or 3 by Vulkan), for HDR (2) or for SDL's renderer (0).
 // The old one goes when the new one works.
 static int shade_window(int gl) {
@@ -303,6 +345,7 @@ static int shade_window(int gl) {
     s_gl = gl;
     return 1;
 }
+#endif
 
 // The shaders were changed in the menu. They are drawn with at once.
 void shade_follow(int again) {
@@ -828,7 +871,18 @@ static int menu_event(const SDL_Event *e) {
         case SDL_SCANCODE_RIGHT: return EV_RIGHT;
         case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: case SDL_SCANCODE_SPACE: return EV_OK;
         case SDL_SCANCODE_ESCAPE: case SDL_SCANCODE_BACKSPACE: return EV_BACK;
+#ifdef SLUG_ANDROID
+        // The touch controls are player 1's keys, so their A and B work the menus, as the hint at the bottom says.
+        // The system's Back goes back.
+        case SDL_SCANCODE_AC_BACK: return EV_BACK;
+        default:
+            // The first menu comes before the settings are read: the default keys then
+            if (e->key.keysym.scancode == (s_set_loaded ? s_set.keys[0][K_A] : k_default_keys[0][K_A])) return EV_OK;
+            if (e->key.keysym.scancode == (s_set_loaded ? s_set.keys[0][K_B] : k_default_keys[0][K_B])) return EV_BACK;
+            return EV_NONE;
+#else
         default: return EV_NONE;
+#endif
         }
     }
     if (e->type == SDL_CONTROLLERBUTTONDOWN) {
@@ -1197,9 +1251,26 @@ static int s_menu_w, s_menu_h, s_menu_x, s_menu_y; // x, y: where the menu is in
 static int s_pulse_coin, s_pulse_test;
 int qol_fps60(void);
 void qol_fps60_set(int on);
+void qol_leaves(const uint32_t *fb);
 static int s_preset_undo60;
 static int s_preset_undo[2] = {-1, -1}; // Speed and stretching before a preset was picked
 static Uint32 s_preset_when;
+
+#include "../shared/slug_app.h"
+#ifdef __ANDROID__
+// The code the game ends with: the app starts it again for some (GameActivity.java)
+void window_tell_end(int code) { slug_app_tell(SLUG_APP_END, code); }
+#endif
+
+#include "../shared/slug_finger.h"
+
+static int menu_finger(const SDL_Event *e) {
+    const int event = e->type == SDL_FINGERDOWN ? SLUG_FINGER_DOWN
+        : e->type == SDL_FINGERUP               ? SLUG_FINGER_UP
+                                                : SLUG_FINGER_MOVES;
+    return slug_finger(event, e->tfinger.fingerId, e->tfinger.x * s_menu_w - s_menu_x,
+        e->tfinger.y * s_menu_h - s_menu_y, (float)s_menu_h, slug_menu_mouse);
+}
 
 int slug_option_get(int o) {
     now_read();
@@ -1230,6 +1301,8 @@ int slug_option_get(int o) {
     }
     return 0;
 }
+
+static int full_event(const SDL_Event *e);
 
 void slug_option_set(int o, int v) {
     // -1: not in this game.
@@ -1316,6 +1389,11 @@ static unsigned menu_down(void) {
     if (k[SDL_SCANCODE_RIGHT]) b |= SB_RIGHT;
     if (k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_KP_ENTER] || k[SDL_SCANCODE_SPACE]) b |= SB_OK;
     if (k[SDL_SCANCODE_BACKSPACE]) b |= SB_BACK;
+#ifdef SLUG_ANDROID
+    // The touch controls' A and B, as in menu_event
+    if (k[s_set_loaded ? s_set.keys[0][K_A] : k_default_keys[0][K_A]]) b |= SB_OK;
+    if (k[s_set_loaded ? s_set.keys[0][K_B] : k_default_keys[0][K_B]] || k[SDL_SCANCODE_AC_BACK]) b |= SB_BACK;
+#endif
     if (k[SDL_SCANCODE_Q]) b |= SB_PREV;
     if (k[SDL_SCANCODE_E]) b |= SB_NEXT;
     if (k[SDL_SCANCODE_DELETE]) b |= SB_DEFAULT;
@@ -1437,8 +1515,7 @@ static int panel_event(const SDL_Event *e) {
 // Returns 0 to quit, or to start again (s_restart).
 void qol_still(void);
 
-static int menu(const uint32_t *game) {
-    qol_still(); // For Controller rumble
+static int menu_open(const uint32_t *game) {
     if (!getenv("SLUG_NOW")) return menu_old(game);
     now_read();
     const int first_shape = s_now[0], first_area = s_now[0] == 2 || s_now[1], first_row = s_now[1],
@@ -1472,6 +1549,7 @@ static int menu(const uint32_t *game) {
         SDL_Event e;
         int did = SM_NONE, panel = slug_buttons_open();
         while (did == SM_NONE && SDL_PollEvent(&e)) {
+            if (e.type == SDL_APP_WILLENTERBACKGROUND) qol_leaves(game);
             if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) slug_buttons_again();
             if (e.type == SDL_QUIT) {
                 now_write();
@@ -1490,6 +1568,10 @@ static int menu(const uint32_t *game) {
             }
             if (e.type == SDL_CONTROLLERDEVICEADDED) pad_added(e.cdevice.which);
             if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_removed(e.cdevice.which);
+            if (full_event(&e)) {
+                redraw = 1;
+                continue;
+            }
             if (e.type == SDL_WINDOWEVENT) redraw = 1;
             if (slug_buttons_open() && panel_event(&e)) {
                 redraw = 1;
@@ -1509,6 +1591,15 @@ static int menu(const uint32_t *game) {
                                 (slug_buttons_select(slug_pad_player(e.cbutton.which + 1)) ||
                                     slug_pad_down(e.cbutton.which + 1, SDL_CONTROLLER_BUTTON_START)))))))
                 did = SM_CLOSED;
+            if (e.type == SDL_FINGERDOWN || e.type == SDL_FINGERMOTION || e.type == SDL_FINGERUP) {
+                slug_menu_pad(0);
+                did = menu_finger(&e);
+                redraw = 1;
+            }
+            // SDL makes a mouse of the first finger too
+            if ((e.type == SDL_MOUSEMOTION && e.motion.which == SDL_TOUCH_MOUSEID) ||
+                (e.type == SDL_MOUSEBUTTONDOWN && e.button.which == SDL_TOUCH_MOUSEID))
+                continue;
             if (e.type == SDL_MOUSEMOTION || e.type == SDL_MOUSEBUTTONDOWN || e.type == SDL_MOUSEWHEEL) {
                 int mx, my, ww, wh;
                 SDL_GetMouseState(&mx, &my);
@@ -1646,6 +1737,14 @@ static int menu(const uint32_t *game) {
     return 1;
 }
 
+static int menu(const uint32_t *game) {
+    qol_still(); // For Controller rumble
+    slug_app_tell(SLUG_APP_MENU, 1);
+    const int goes_on = menu_open(game);
+    slug_app_tell(SLUG_APP_MENU, 0);
+    return goes_on;
+}
+
 // ---- Another window in front (slug_qol.h): Pause when you switch away, Mute in the background ----
 // It only counts as away once this window has been in front, and only when it hasn't been for a third of a second in a
 // row. A full screen that starts or changes, or a new window for a shader, loses the front for less.
@@ -1700,6 +1799,7 @@ static int qol_wait(const uint32_t *fb) {
     while (qol_away()) {
         SDL_Event e;
         if (!SDL_WaitEventTimeout(&e, 100)) continue;
+        if (e.type == SDL_APP_WILLENTERBACKGROUND && fb) qol_leaves(fb);
         if (e.type == SDL_QUIT) return 0;
         if (e.type == SDL_CONTROLLERDEVICEADDED) pad_added(e.cdevice.which);
         if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_removed(e.cdevice.which);
@@ -1749,7 +1849,30 @@ void slug_window_shot(void) {
     if (s_cap_last) cap12_shot(s_cap_last);
 }
 
-void slug_window_folder(const char *path) { SDL_OpenURL(path); }
+void slug_window_folder(const char *path) {
+#ifdef __ANDROID__
+    (void)path;
+    slug_app_tell(SLUG_APP_GALLERY, 0); // What is in it is put there (Media.java)
+#else
+    SDL_OpenURL(path);
+#endif
+}
+
+#ifdef __ANDROID__
+void window_add_border(void) { slug_app_tell(SLUG_APP_BORDER, 0); }
+#endif
+
+// F11 and Alt+Enter: full screen, or the window again, in the game and in its menu. The launcher's row goes along.
+static int full_event(const SDL_Event *e) {
+    if (e->type != SDL_KEYDOWN || e->key.repeat || slug_crt_on()) return 0;
+    if (e->key.keysym.scancode != SDL_SCANCODE_F11 &&
+        !(e->key.keysym.scancode == SDL_SCANCODE_RETURN && (e->key.keysym.mod & KMOD_ALT)))
+        return 0;
+    slug_option_set(SO_FULL, !s_set.fullscreen);
+    now_write();
+    settings_save();
+    return 1;
+}
 
 static void capture_event(const SDL_Event *e, const uint32_t *fb) {
     if (e->type == SDL_KEYDOWN && !e->key.repeat) {
@@ -1761,6 +1884,8 @@ static void capture_event(const SDL_Event *e, const uint32_t *fb) {
                 cap_video();
             else if (!shift && !(e->key.keysym.mod & KMOD_CTRL))
                 cap12_shot(fb);
+        } else if (slug_hot(SLUG_BIND_DEBUG, e->key.keysym.scancode)) {
+            slug_train_makers();
         } else if (slug_hot(SLUG_BIND_RECORD, e->key.keysym.scancode)) {
             if (shift)
                 cap12_play();
@@ -1909,11 +2034,13 @@ bool window_frame(const uint32_t *fb, ng_input_t *in) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type == SDL_WINDOWEVENT && e.window.event == SDL_WINDOWEVENT_FOCUS_GAINED) slug_buttons_again();
+        if (e.type == SDL_APP_WILLENTERBACKGROUND) qol_leaves(last);
         lag_heard(&e);
         pointer_heard(&e);
         if (e.type == SDL_QUIT) return false;
         if (e.type == SDL_CONTROLLERDEVICEADDED) pad_added(e.cdevice.which);
         if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_removed(e.cdevice.which);
+        if (full_event(&e)) continue;
         capture_event(&e, last);
         state |= slug_state_key(&e);
         const SDL_Scancode key = e.type == SDL_KEYDOWN && !e.key.repeat ? e.key.keysym.scancode : SDL_SCANCODE_UNKNOWN;
@@ -1924,6 +2051,8 @@ bool window_frame(const uint32_t *fb, ng_input_t *in) {
                     0 /* Start and Select together, as in every game */)))
             if (!menu_pointer(last)) return false;
     }
+    slug_app_tools(slug_training_uses(T_REWIND) && !slug_attack_on(), slug_training_uses(T_SET) && !slug_attack_on(),
+        slug_training_uses(T_FAST) && !slug_attack_on(), slug_train_stopped());
     state |= slug_state_pads();
     if (state & 16) return false; // Quit to launcher
     if (state) state_do(state);
@@ -2009,6 +2138,9 @@ void window_close(void) {
 int deck_select(int *speed, int *view, int *aspect) {
     int a = 0, b = 0, c = 0;
     *view = 2; // The whole picture of a Steam Deck, 16:10
+#ifdef SLUG_ANDROID
+    *aspect = 1; // A phone is wider than that: 16:9 to begin with
+#endif
     int full = 1;
     const char *setup = getenv("SLUG_SETUP");
     if (setup && sscanf(setup, "%d%d%d%d", speed, view, aspect, &full) != 4) return -1;

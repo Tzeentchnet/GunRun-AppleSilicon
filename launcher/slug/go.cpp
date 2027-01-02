@@ -138,13 +138,9 @@ static const std::vector<recomp::FeatureInfo> &Settings() {
         for (recomp::FeatureInfo &one : all)
             if (one.name == "run_ahead") one.ids = {SLUG_RUN_AHEAD_IDS}, one.numbered = {SLUG_RUN_AHEAD_NUMBERS};
         all.push_back({"hdr", "Game", "HDR",
-#ifdef __APPLE__
-            "HDR doesn't work on a Mac yet. The picture stays the normal one.",
-#else
             "Brighter highlights on an HDR screen, like the Steam Deck OLED's. Subtle lifts only the brightest parts, "
             "Strong the whole bright half. On any other screen the picture stays as it is. Set the peak brightness in "
             "the game's own menu, under Display, Advanced.",
-#endif
             flags, {"Off", "Subtle", "Strong"}});
         all.back().ids = {"off", "subtle", "strong"};
         all.back().numbered = {"off", "strong", "subtle"}; // (1 was On)

@@ -81,6 +81,7 @@ inline const BindTable &SharedTable() {
             if (name == "screenshot") all.back().title = "Screenshot, with Alt: video";
             if (name == "test") all.back().title = "Test button  (not in XX)";
             if (name == "service") all.back().title = "Service button  (not in XX)";
+            if (name == "debug_menu") all.back().title = "Debug menu, if on under Training  (not in 1)";
             if (name == "quit") all.back().title = "Quit to launcher  (not in XX)";
         }
     }
@@ -97,9 +98,9 @@ inline BindTable OwnTable(bool xx) {
             if (const char *name = xx ? extra.xx : extra.six) all.push_back(Move(name, extra.title, extra.one, extra.two, extra.pad));
         // 6 has some of the tools. Its shoulders are moves, so two of them are elsewhere.
         for (const char *tool : {"rewind", "point_back", "point_set", "point_replay", "fast_forward", "state_save", "state_load",
-                 "state_slot_prev", "state_slot_next", "pause", "step", "run_record", "screenshot", "test", "service", "quit"}) {
-            const std::string name = tool; // (XX has four of them)
-            if (!xx || name == "fast_forward" || name == "pause" || name == "step" || name == "screenshot") all.push_back(Common(tool));
+                 "state_slot_prev", "state_slot_next", "pause", "step", "run_record", "screenshot", "test", "service", "debug_menu", "quit"}) {
+            const std::string name = tool; // (XX has five of them)
+            if (!xx || name == "fast_forward" || name == "pause" || name == "step" || name == "screenshot" || name == "debug_menu") all.push_back(Common(tool));
         }
         for (BindAction &one : all)
             for (recomp::PadInput &pad : one.pad) {

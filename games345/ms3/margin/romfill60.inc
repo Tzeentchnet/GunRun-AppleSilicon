@@ -14,6 +14,7 @@
 #include <vector>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include "bow.h"
 #include "brainwall.h"
 #include <algorithm>
@@ -53,6 +54,7 @@ struct Layer {
     int score = 0;                    // cells of its ring found in its map this frame
     int missed = 0;                   // frames since this ring was last locked
     int age = 0;                      // frames it has been locked since
+    uint64_t stamp = 0;               // A new one with every change of the lists below: the same number, the same lists
     std::vector<uint16_t> tile, attr; // The game's own cells, kept per column once shown
     std::vector<uint8_t> seen;
     std::vector<uint16_t> ntile, nattr; // A cell the game shows that is not the map's, until it has held long enough
@@ -79,6 +81,29 @@ struct Fill {
 };
 
 inline thread_local Fill fill;
+
+// All but the pixels, which every picture makes anew before it reads them; of a layer's lists only those that differ
+inline void copy(Fill &to, const Fill &from) {
+    for (int i = 0; i < kL; i++) {
+        Layer &a = to.L[i];
+        const Layer &b = from.L[i];
+        if (!b.stamp || a.stamp != b.stamp)
+            a = b;
+        else // (what stands before the lists is plain numbers)
+            std::memcpy(static_cast<void *>(&a), &b, reinterpret_cast<const char *>(&b.tile) - reinterpret_cast<const char *>(&b));
+    }
+    to.title = from.title;
+    to.page = from.page;
+    to.select = from.select;
+    to.dunes = from.dunes;
+    to.dark[0] = from.dark[0];
+    to.dark[1] = from.dark[1];
+    to.brain = from.brain;
+    to.n = from.n;
+    to.active = from.active;
+    to.shipGone = from.shipGone;
+    std::memcpy(to.sway, from.sway, sizeof to.sway);
+}
 // The flight in Mission 5: its sky is the one map there is and goes round both ways
 inline thread_local bool flight = false;
 // The fix layer over the margins, per line and slot (0 = none): its own pixels on the picture's 8 px bands, and past
@@ -375,6 +400,11 @@ inline void prepare(const uint8_t *ram, const std::vector<uint8_t> &prog, const 
     Mate moved{};
     for (uint32_t step = 0; step < 6 + 0xFFC0 / 2 && count < kL; step++) {
         const uint32_t obj = step < 6 ? kOwn[step % 3] : (step - 6) * 2;
+        // (the same questions as below, the quickest first: nothing is done before them)
+        if (step >= 6 && obj + 0x32 < 0x10000) {
+            const uint8_t *o = ram + obj;
+            if (o[0x2E] || o[0x2F] >= 0x10 || (o[0x31] & 1) || o[0x26] > 1 || !(o[0x2F] | (o[0x30] & 0xFC))) continue;
+        }
         for (; made < count; made++) f.L[made].own = from3;
         from3 = step < 6;
         const Mate *mate = nullptr;
@@ -943,6 +973,7 @@ inline void prepare(const uint8_t *ram, const std::vector<uint8_t> &prog, const 
                     l.held.assign(size_t(w) * kR, 0);
                     l.obs.assign(size_t(w) * kR, 0);
                     l.wrecked.assign(size_t(w), 0);
+                    l.stamp = ++stamps;
                     l.age = 0;
                 }
                 if (l.missed) l.age = 0;
@@ -1050,30 +1081,35 @@ inline void prepare(const uint8_t *ram, const std::vector<uint8_t> &prog, const 
                 // keep what the game shows now, per cell: strips wholly in the 304 the game shows. Others are ring
                 // slots the game may already have refilled with another column (x is taken mod 512) or not yet
                 // rewritten.
+                bool wrote = false;
+                const auto put = [&](auto &to, auto now) {
+                    if (to != now) to = now, wrote = true;
+                };
                 auto see = [&](int c, int r, uint16_t tv, uint16_t av) {
                     const size_t at = size_t(c) * kR + r;
                     const uint32_t p = base + 4u * (uint32_t(c) * h + r);
                     if (tv == pw(prog, p) && (av == pw(prog, p + 2) || !tv)) {
-                        l.seen[at] = 0;
-                        l.held[at] = 0;
-                        l.obs[at] = 1;
+                        put(l.seen[at], uint8_t(0));
+                        put(l.held[at], uint8_t(0));
+                        put(l.obs[at], uint8_t(1));
                         return;
                     }
                     // The game's own change to its map (damage) holds. A ring still being filled (behind a fade, on a
                     // new play) shows passing columns for a few frames, so until it has settled a cell must hold for
                     // half a second; after that a few frames tell a change from a flicker.
                     if (l.ntile[at] == tv && l.nattr[at] == av) {
-                        if (l.held[at] < 255) l.held[at]++;
+                        if (l.held[at] < 255) l.held[at]++, wrote = true;
                     } else {
                         l.ntile[at] = tv;
                         l.nattr[at] = av;
                         l.held[at] = 1;
+                        wrote = true;
                     }
                     if (l.held[at] >= (l.age <= 60 ? 30 : tv ? 4 : 1)) {
-                        l.tile[at] = tv;
-                        l.attr[at] = av;
-                        l.seen[at] = 1;
-                        l.obs[at] = 1;
+                        put(l.tile[at], tv);
+                        put(l.attr[at], av);
+                        put(l.seen[at], uint8_t(1));
+                        put(l.obs[at], uint8_t(1));
                     }
                 };
                 auto onscreen = [&](int line) { return line >= kFirst && line < kFirst + 224; };
@@ -1114,8 +1150,9 @@ inline void prepare(const uint8_t *ram, const std::vector<uint8_t> &prog, const 
                         drawn++;
                         cleared += l.seen[at] && !l.tile[at];
                     }
-                    l.wrecked[c] = drawn >= 3 && cleared * 3 >= drawn * 2;
+                    put(l.wrecked[c], uint8_t(drawn >= 3 && cleared * 3 >= drawn * 2));
                 }
+                if (wrote) l.stamp = ++stamps;
             }
         for (int i = start; i < count; i++) f.L[i].score = most;
     }

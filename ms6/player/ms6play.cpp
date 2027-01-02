@@ -1,6 +1,8 @@
 // Metal Slug 6 recomp: our own small front end (SDL3 + the libretro core + ms6_game.dll).
 // The game and the BIOS are read at run time from the player's mslug6.zip; nothing of them is in this program.
+#ifndef SLUG_PHONE	// (there the app calls main: SDL_main)
 #define SDL_MAIN_HANDLED
+#endif
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_opengl.h>
@@ -8,6 +10,10 @@
 #include <windows.h>
 #define LIB_CORE "flycast_libretro.dll"
 #define LIB_GAME "ms6_game.dll"
+#elif defined(SLUG_PHONE)
+#include "win_linux.h"
+#define LIB_CORE "libms6core.so"	// (bare names: Android finds them in the app)
+#define LIB_GAME "libms6_game.so"
 #elif defined(__APPLE__)
 #include "win_linux.h"
 #define LIB_CORE "flycast_libretro.dylib"
@@ -17,7 +23,10 @@
 #define LIB_CORE "flycast_libretro.so"
 #define LIB_GAME "libms6_game.so"
 #endif
-#ifdef __APPLE__
+#ifdef SLUG_PHONE	// (OpenGL ES 3.0)
+#define GLSL "#version 300 es\nprecision highp float; precision highp int; precision highp sampler2D;"
+#define FINE 0
+#elif defined(__APPLE__)
 #define GLSL "#version 150"	// (the oldest a core profile takes there)
 #define FINE SDL_WINDOW_HIGH_PIXEL_DENSITY	// (a Retina screen's own pixels, not half of them made larger)
 #else
@@ -58,6 +67,10 @@
 #include "slug_winsize.h"
 #include "slug_fast_sound.h"
 #include "music6.h"
+#include "phone6.h"
+#ifdef SLUG_PHONE
+#include <EGL/egl.h>
+#endif
 
 static const char *USAGE =
 	"ms6play --roms FOLDER [--wide [--area full|original]] [--fullscreen] [--save FOLDER] [--no-vsync] [--log]\n"
@@ -104,6 +117,9 @@ static void loadGl() {
 static void fail(const std::string &msg) {
 	fprintf(stderr, "%s\n", msg.c_str());
 	if (!hidden) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Metal Slug 6", msg.c_str(), nullptr);
+#ifdef SLUG_PHONE
+	fflush(nullptr); _Exit(1);	// (its threads may still run)
+#endif
 	exit(1);
 }
 static uintptr_t getFbo() { return fbo; }
@@ -132,10 +148,14 @@ static bool env(unsigned cmd, void *data) {
 	case RETRO_ENVIRONMENT_GET_LOG_INTERFACE: ((retro_log_callback *)data)->log = logCb; return true;
 	case RETRO_ENVIRONMENT_SET_HW_RENDER: {
 		retro_hw_render_callback *cb = (retro_hw_render_callback *)data;
+#ifdef SLUG_PHONE
+		if (cb->context_type != RETRO_HW_CONTEXT_OPENGLES2 && cb->context_type != RETRO_HW_CONTEXT_OPENGLES3) return false;	// (the core says 2 for 3 as well: glsm.c)
+#else
 		if (cb->context_type != RETRO_HW_CONTEXT_OPENGL && cb->context_type != RETRO_HW_CONTEXT_OPENGL_CORE) return false;
+#endif
 		cb->get_current_framebuffer = getFbo; cb->get_proc_address = getProc; hw = *cb; return true;
 	}
-	case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: *(unsigned *)data = RETRO_HW_CONTEXT_OPENGL; return true;
+	case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER: *(unsigned *)data = PHONE_OR(RETRO_HW_CONTEXT_OPENGLES3, RETRO_HW_CONTEXT_OPENGL); return true;
 	case RETRO_ENVIRONMENT_GET_VARIABLE: {
 		retro_variable *v = (retro_variable *)data;
 		static const struct { const char *k, *v; } o[] = {
@@ -703,6 +723,7 @@ static void stateDo(unsigned press) {	// Save state 1, Load state 2, the slot be
 	else if (press & 3) { if (slugattack::Timed()) tell(slugattack::NotHere()); else stateAsk = press & 1 ? 1 : 2; }
 	else if (press & 12) slot = press & 4 ? slot > 1 ? slot - 1 : 99 : slot < 99 ? slot + 1 : 1, tell("SLOT " + std::to_string(slot));
 }
+static bool makersAsked = false;	// the Debug menu hotkey
 static void events() {
 	askForFront();
 	SDL_Event e; if (padTest) { padStep(false); if (padStop) padStop = false, paused = !paused; }
@@ -719,6 +740,7 @@ static void events() {
 				SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
 			switch (buttons6hot(e.key.scancode)) {
 			case recomp::kHotPause: if (slugattack::Timed()) tell(slugattack::NotHere()); else paused = !paused; break;
+			case recomp::kHotDebug: makersAsked = true; break;
 			case recomp::kHotRecord: runs::wanted = e.key.mod & SDL_KMOD_SHIFT ? runs::kPlays : runs::kRecords; break;
 			case recomp::kHotShot:
 				if (e.key.mod & SDL_KMOD_ALT) { if (e.key.mod & SDL_KMOD_SHIFT) cap_last(); else cap_video(); }
@@ -969,6 +991,37 @@ static void text(const std::string &t, int x, int y, int s) {	// small capitals 
 	}
 	if (!onto) { p_glDisable(GL_SCISSOR_TEST); p_glClearColor(0, 0, 0, 1); }
 }
+#ifdef SLUG_PHONE
+// An app has one window: the old one goes first. Meanwhile, and as long as Vulkan has the window (HDR), the game's OpenGL stays where it is, without
+// one: it draws into pictures of its own anyway.
+static SDL_Window *remakeWindow(bool plain) {
+	static SDL_GLContext c; static EGLDisplay d; static EGLSurface none = EGL_NO_SURFACE; static bool had;
+	if (SDL_GLContext now = SDL_GL_GetCurrentContext()) c = now;
+	if (!had) {
+		had = true; d = eglGetCurrentDisplay();
+		SDL_GL_LoadLibrary(nullptr);	// (held: without a window SDL would end OpenGL, and the game's with it)
+		EGLint id = 0, kinds = 0, n = 0; EGLConfig like = nullptr;
+		eglQueryContext(d, (EGLContext)c, EGL_CONFIG_ID, &id);
+		const EGLint same[] = {EGL_CONFIG_ID, id, EGL_NONE}, small[] = {EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE};
+		if (eglChooseConfig(d, same, &like, 1, &n) && n && eglGetConfigAttrib(d, like, EGL_SURFACE_TYPE, &kinds) && kinds & EGL_PBUFFER_BIT) none = eglCreatePbufferSurface(d, like, small);
+	}
+	const std::string title = SDL_GetWindowTitle(window); const SDL_WindowFlags f = SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN;
+	const auto make = [&](bool gl) {
+		const SDL_PropertiesID p = SDL_CreateProperties();
+		SDL_SetStringProperty(p, SDL_PROP_WINDOW_CREATE_TITLE_STRING, title.c_str());
+		SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, 1280); SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, 720);
+		SDL_SetNumberProperty(p, SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER, (Sint64)(f | SDL_WINDOW_RESIZABLE | FINE | (gl ? SDL_WINDOW_OPENGL : 0)));
+		SDL_SetBooleanProperty(p, SDL_PROP_WINDOW_CREATE_EXTERNAL_GRAPHICS_CONTEXT_BOOLEAN, !gl);	// (else SDL takes the game's OpenGL away whenever the app is left)
+		window = SDL_CreateWindowWithProperties(p); SDL_DestroyProperties(p);
+		if (!window) fail(std::string("Window: ") + SDL_GetError());
+	};
+	SDL_DestroyWindow(window);
+	if (!eglMakeCurrent(d, none, none, (EGLContext)c)) { fprintf(stderr, "OpenGL can't be without a window here: %x\n", eglGetError()); plain = false; }	// (HDR says then that it couldn't be had)
+	make(!plain);
+	if (!plain && !SDL_GL_MakeCurrent(window, c)) fail(std::string("OpenGL: ") + SDL_GetError());
+	return window;
+}
+#else
 // Another window where this one is. plain: nothing has drawn to it, for HDR; the game's OpenGL then lives in a small hidden one
 static SDL_Window *remakeWindow(bool plain) {
 	static SDL_Window *aside; SDL_GLContext c = SDL_GL_GetCurrentContext();
@@ -983,6 +1036,7 @@ static SDL_Window *remakeWindow(bool plain) {
 	SDL_SyncWindow(window);
 	return window;
 }
+#endif
 // Controller rumble: only what Metal Slug XX has, with its values (msxx/rumble.md): one for every shot of the weapon in hand, one when the player dies. Both motors
 // the same, strongest at once, weaker by the same step every sixtieth of a second, off after its time; a new one takes the place of the old. Weapon numbers 0 to 19 are
 // the same in 6 and XX. Nothing in Slugs, demos, menus and pauses. The game's memory is only read.
@@ -1168,7 +1222,11 @@ static unsigned look() {
 	if (!program) {
 		L(glCreateShader); L(glShaderSource); L(glCompileShader); L(glCreateProgram); L(glAttachShader); L(glLinkProgram); L(glUseProgram); L(glActiveTexture); L(glDrawArrays); L(glViewport);
 		L(glGetBooleanv); L(glGenVertexArrays); L(glBindVertexArray); L(glTexParameteri); L(glBindSampler); L(glGetFramebufferAttachmentParameteriv);
+#ifdef SLUG_PHONE	// (ES has no int * float)
+		static const char *const V = GLSL "\nvoid main() { gl_Position = vec4(float(gl_VertexID & 1) * 2.0 - 1.0, 1.0 - float(gl_VertexID >> 1) * 2.0, 0.0, 1.0); }";
+#else
 		static const char *const V = GLSL "\nvoid main() { gl_Position = vec4((gl_VertexID & 1) * 2.0 - 1.0, 1.0 - (gl_VertexID >> 1) * 2.0, 0.0, 1.0); }";
+#endif
 		static const char *const F = GLSL "\nout vec4 c; uniform sampler2D t; void main() { vec3 p = texelFetch(t, ivec2(gl_FragCoord.xy), 0).rgb * (255.0 / 192.0); c = vec4(p - 0.25 * max(max(p.r, max(p.g, p.b)) - 1.0, 0.0), 1.0); }";
 		program = p_glCreateProgram();
 		for (auto &s : {std::pair(0x8B31u, V), std::pair(0x8B30u, F)}) { const unsigned o = p_glCreateShader(s.first); p_glShaderSource(o, 1, &s.second, nullptr); p_glCompileShader(o); p_glAttachShader(program, o); }
@@ -1313,6 +1371,7 @@ static void followVsync(bool quick) {
 	if (shaded) in = nullptr; else if (in != window || was != on) SDL_GL_SetSwapInterval(on), was = on, in = window;
 }
 static void present(bool wide, const std::string &windowShot) {
+	PHONE(if (!focused) return;)	// (Android may have taken the picture's surface away)
 	int ww, wh; SDL_GetWindowSizeInPixels(window, &ww, &wh);
 	if (onCrt()) across = std::max(1, ww * 3 / (wh * 4));
 	const bool shaded = shade6on(); static std::vector<uint32_t> layer; static std::string laid; std::string now;
@@ -1385,12 +1444,14 @@ static int menuLoop(bool wide, const std::string &settings, const std::string &s
 	static unsigned tex, mfbo; if (!tex) { p_glGenTextures(1, &tex); p_glGenFramebuffers(1, &mfbo); }
 	const bool box = slugattack::Over(); static const bool nothing[SDL_SCANCODE_COUNT] = {};
 	int result = M_NONE; unsigned tick = 0; menu6run(slugattack::On()); if (!box) menu6open(slot); if (!box && slug_crt_asks()) slug_crt_ask(); menu6pad(!pads.empty()); if (!hidden) SDL_ShowCursor();
+	PHONE(phone6::Menu told(!box);)	// (the score attack's box is answered with the touch controls)
 	const int shape = set6(S_SHAPE), area = set6(S_AREA), lang = set6(S_LANG); size_t key = 0; bool asking = false; int full = set6(S_FULL);
 	while (result == M_NONE) {
 		int ww, wh; SDL_GetWindowSizeInPixels(window, &ww, &wh);
 		const bool shaded = shade6on(); const int k = shaded ? 1 : std::max(1, wh / 540), w = std::max(64, ww / k / across), h = std::max(64, wh / k);
 		SDL_Event e; if (padTest) padStep(true); bool panel = buttons6open();	// (what closes the panel is no press in the menu)
 		while (result == M_NONE && SDL_PollEvent(&e)) {
+			PHONE(if (phone6::Finger(e, w, h, buttons6open(), result, SDL_GetWindowPixelDensity(window) / k)) { if (result != M_NONE || !buttons6open()) continue; })
 			const bool both = pair(e);
 			if (both && !buttons6open() && !asking && !box) { result = M_CLOSED; break; }
 			if (e.type == SDL_EVENT_QUIT) result = M_QUIT;
@@ -1412,6 +1473,7 @@ static int menuLoop(bool wide, const std::string &settings, const std::string &s
 			if (e.type == SDL_EVENT_KEY_DOWN || e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) menu6pad(false);
 			if (e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) menu6pad(true);
 		}
+		PHONE(if (!focused && result == M_NONE) { SDL_Delay(20); continue; })
 		unsigned b = 0;	// up 1, down 2, left 4, right 8, choose 16, back 32, tab before 64, after 128, default 256
 		if (!hidden) {
 			const bool *ks = SDL_GetKeyboardState(nullptr);
@@ -1538,7 +1600,17 @@ static void debug6(unsigned char *ram) {
 	if (wipe && inMission6(ram)) { wipe--; slugdebug::Wipe(f, (uint16_t *)(ram + 0x405248), slugdebug::kWipeInfo); const uint32_t fresh = 1; memcpy(ram + 0x405c48, &fresh, 4); }
 	was = want; menu = open; last = next; lastMay = ram[f.mayOpen]; inside = ram[f.open]; written = open ? written | slugdebug::kMenu : 0;
 }
+#ifdef SLUG_PHONE
+// The place the player leaves when Android takes the app away (it may never come back) or he quits: the next start offers it
+static void keepPlace(bool atEnd = false) {
+	static bool played; const unsigned char *ram = coreDll && started && !driving ? ramNow() : nullptr; if (!ram || slugattack::On() || runs::playing()) return;
+	if (ram[0x333f90] == 3 && ram[0x3d3b10] == 1) played = true, saveState(0);
+	else if (played && atEnd) DeleteFileA(slotFile(0).c_str());	// (that game is over)
+}
+static bool SDLCALL phoneAway(void *, SDL_Event *e) { if (e->type == SDL_EVENT_WILL_ENTER_BACKGROUND) keepPlace(); return true; }	// (called while events are read, between two pictures)
+#endif
 int main(int argc, char **argv) {
+	PHONE(phone6::Start();)
 	SetProcessDPIAware(); slot6info = slotInfo; run6labels = runs::labels;
 	std::string roms, save, wavPath, windowShot, script;
 	std::string area = "full", settingsFile;
@@ -1585,7 +1657,7 @@ int main(int argc, char **argv) {
 #ifdef __APPLE__
 	const std::string exeDir = programFolder();
 #else
-	const std::string exeDir = slashes(SDL_GetBasePath() ? SDL_GetBasePath() : "./");
+	const std::string exeDir = PHONE_OR("", slashes(SDL_GetBasePath() ? SDL_GetBasePath() : "./"));
 #endif
 	if (roms.empty()) roms = exeDir + "roms";
 	roms = slashes(roms);
@@ -1622,7 +1694,10 @@ int main(int argc, char **argv) {
 	SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
 	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
 	if (const char *v = getenv("MS6_SAMPLES")) SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1), SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, atoi(v));	// checks
-#ifdef __APPLE__	// (macOS has OpenGL 2.1, or 3.2 and later only as a core profile: it then gives its newest, 4.1)
+#ifdef SLUG_PHONE
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+	SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8); SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8); SDL_AddEventWatch(phoneAway, nullptr);
+#elif defined(__APPLE__)	// (macOS has OpenGL 2.1, or 3.2 and later only as a core profile: it then gives its newest, 4.1)
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3); SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_FORWARD_COMPATIBLE_FLAG);
@@ -1630,7 +1705,8 @@ int main(int argc, char **argv) {
 	int firstW = wide && !ten ? 1281 : 1280, firstH = ten ? 800 : wide ? 720 : 960;
 	if (!hidden && !onCrt()) slug_winsize_start(), slug_winsize_read(&firstW, &firstH);
 	int crtX = 0, crtY = 0; if (onCrt()) slug_crt_screen(&crtX, &crtY, &firstW, &firstH);
-	window = SDL_CreateWindow("Metal Slug 6 (recomp)", firstW, firstH,
+	constexpr const char *TITLE = "Metal Slug 6 (recomp)";
+	window = SDL_CreateWindow(TITLE, firstW, firstH,
 			SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | FINE | SDL_WINDOW_HIDDEN | (fullscreen && !hidden && !onCrt() ? SDL_WINDOW_FULLSCREEN : 0));	// (shown below, once it is the one that stays)
 	if (!window || !SDL_GL_CreateContext(window)) fail(std::string("Window/OpenGL: ") + SDL_GetError());
 	if (onCrt() && !hidden) SDL_SetWindowPosition(window, crtX, crtY), SDL_SetWindowFullscreen(window, true);
@@ -1722,7 +1798,7 @@ int main(int argc, char **argv) {
 			case M_RESET: slugattack::Leave(); resetAsked = true; driving = toTitle = titleFirst; driveFrom = frameNo; break;
 			case M_COIN: if (!slugattack::On() || slugattack::Timed()) coinFor = 8; break;
 			case M_TEST: if (!slugattack::On()) testFor = 8, tell("GUNRUN'S SETTINGS OVERRIDE THIS MENU", 5000); break;
-			case M_MAKERS: if (slugattack::On()) tell(slugattack::NotHere()); else if (!set6(S_DEBUGMENU)) tell(slugdebug::kOpenOff); else opener6.Ask(); break;
+			case M_MAKERS: makersAsked = true; break;
 			case M_ADVANCE: if (slugattack::On()) tell(slugattack::NotHere()); else paused = true; break;
 			case M_ATTACK: case M_SPEEDRUN: case M_BOSSRUSH: case M_BOSSRUSH + 1: case M_BOSSRUSH + 2: case M_BOSSRUSH + 3: case M_BOSSRUSH + 4: case M_BOSSRUSH + 5: if (slugattack::On()) slugattack::Leave(); attackBegin(shared ? shared : save, chose >= M_BOSSRUSH ? slugattack::kBossRush + chose - M_BOSSRUSH : chose == M_SPEEDRUN ? slugattack::kSpeedrun : slugattack::kScoreRun); runFrom = frameNo + 300; resetAsked = true; driving = true; toTitle = false; driveFrom = frameNo; break;
 			case 100: runs::save(); runs::stop(true); if (!onCrt() || waiting() < 0) saveState(0); again = quit = true; break;	// (the place here is kept for when the player switches back)
@@ -1784,10 +1860,11 @@ int main(int argc, char **argv) {
 		}
 		if (steps) steps--;
 		if (asks.count(frameNo)) { if (asks[frameNo] == 3) resetAsked = true; else if (asks[frameNo] > 6 && asks[frameNo] < 12) { static const int what[] = {8, 16, 64, 32, 128}; runs::scripted = what[asks[frameNo] - 7]; } else if (asks[frameNo] == 14) testFor = 18; else if (asks[frameNo] == 15) serviceFor = 18; else if (asks[frameNo] == 13) set6put(S_BRIGHT, !set6(S_BRIGHT)); else if (asks[frameNo] == 12) set6put(S_BARS, !set6(S_BARS)); else if (asks[frameNo] > 3) pointAsk = asks[frameNo] - 3; else stateAsk = asks[frameNo]; }
+		PHONE(const bool place = phone6::Asked(); if (place) stateAsk = 2;)	// (go on where the player was: slot 0)
 		if (resetAsked || stateAsk == 2 || pointAsk > 1) runs::lost();
 		static unsigned setFrom = 2, setTo = 60;
 		// (a first start: only once the kept start is written, as the game's program begins; it must hold the game as it is, or every later start would begin with these)
-		static bool bootKept = !firstBoot; if (!bootKept) { bootKept = GetFileAttributesA((save + "/ms6_boot.state").c_str()) != INVALID_FILE_ATTRIBUTES || frameNo > 6000; started = bootKept; setFrom = frameNo + (bootKept ? 0 : 1); setTo = frameNo + 60; if (started && hidden) fprintf(stderr, "STARTED at picture %u\n", frameNo); }	// (6000: it could not be written)
+		static bool bootKept = !firstBoot; if (!bootKept) { bootKept = GetFileAttributesA((save + "/ms6_boot.state").c_str()) != INVALID_FILE_ATTRIBUTES || frameNo > 6000; started = bootKept; if (started) SDL_SetWindowTitle(window, TITLE); setFrom = frameNo + (bootKept ? 0 : 1); setTo = frameNo + 60; if (started && hidden) fprintf(stderr, "STARTED at picture %u\n", frameNo); }	// (6000: it could not be written)
 		const bool waited6 = started && loadWaits >= 0; if (waited6) { const int n = loadWaits; loadWaits = -1; runs::lost(); const char *why = loadState(n); if (n) tell(why ? why : "LOADED " + std::to_string(n)); else DeleteFileA(slotFile(0).c_str()); setTo = 0; }
 	// (at power-on and after a reset only; a loaded save keeps its own)
 		if (resetAsked) setFrom = frameNo + 1, setTo = frameNo + 1200;
@@ -1806,7 +1883,7 @@ int main(int argc, char **argv) {
 			if (pointAsk == 1) pointNo++, replayAt = ~(size_t)0; pointAsk = 0;
 		}
 		if (stateAsk == 1) tell(saveState(slot) ? "SAVED " + std::to_string(slot) : started ? "NOT SAVED" : "WAIT UNTIL THE GAME HAS STARTED");
-		if (stateAsk == 2) { const char *why = loadState(slot); if (why || loadWaits < 0) tell(why ? why : "LOADED " + std::to_string(slot)); }
+		if (stateAsk == 2) { const char *why = loadState(PHONE(place ? 0 :) slot); if (why || loadWaits < 0) tell(why ? why : PHONE(place ? "LOADED" :) "LOADED " + std::to_string(slot)); }
 		if (resetAsked) retro_reset(), makers6 = {};
 		if (resetAsked || stateAsk == 2 || waited6) pointThere = false, attempt.clear(), replayAt = ~(size_t)0;	// (another game: the point stays, the tries are over)
 		if (resetAsked || stateAsk == 2 || waited6 || frameNo == 2 || justMenu) justLoaded = true;
@@ -1834,6 +1911,7 @@ int main(int argc, char **argv) {
 		if (!hidden || padTest) readInput(), readAt = SDL_GetTicksNS(), pressedBefore[0] = buttons[0], pressedBefore[1] = buttons[1]; else buttons[0] = buttons[1] = 0;
 		if (backHeld) buttons[0] = buttons[1] = 0;	// (what is pressed meanwhile is not the game's)
 		if (makers6.ram) {	// (the presses that open the makers' menu, and end their pause after it)
+			if (makersAsked) { makersAsked = false; if (slugattack::On()) tell(slugattack::NotHere()); else if (!set6(S_DEBUGMENU)) tell(slugdebug::kOpenOff); else opener6.Ask(); }
 			const auto step = opener6.Step(makers6, '6'); if (step != slugdebug::Opener::kAsIs) buttons[0] = step == slugdebug::Opener::kPress ? 1u << B_R | 1u << B_X : 0;
 			if (step == slugdebug::Opener::kNotNow) tell(slugdebug::kOpenNot);
 		}
@@ -2051,11 +2129,15 @@ int main(int argc, char **argv) {
 	}
 	fflush(nullptr);
 	runs::save();
+	PHONE(if (!again) keepPlace(true);)
 	slugattack::Leave();	// (quitting a run: the score so far counts)
 	retro_unload_game();	// writes the game's settings memory
 	retro_deinit();
 	cap_end();
 	fflush(nullptr);
+#ifdef SLUG_PHONE
+	return again ? 77 : 0;	// (77: the app starts it again. The activity ends the process)
+#endif
 	if (again && getenv("SLUG_RESTART")) TerminateProcess(GetCurrentProcess(), 77);	// the launcher starts it again
 	if (again && !hidden) {	// by itself: the same call without the picture's options, which the settings file now says
 #ifdef _WIN32

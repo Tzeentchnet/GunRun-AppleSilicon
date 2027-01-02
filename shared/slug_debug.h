@@ -43,6 +43,7 @@ constexpr uint32_t kOurs = 1u << 19; // The makers' pause is on because our row 
 constexpr const char *kOpen = "Open debug menu";
 constexpr const char *kOpenWords = "Works during a mission. A chooses, B goes back. The first row closes it.";
 constexpr const char *kOpenOff = "Turn on Enable debug page first.";
+constexpr const char *kOpenNone = "This game has no debug menu.";
 constexpr const char *kOpenNot = "You can only open it during a mission.";
 
 inline std::vector<recomp::FeatureInfo> Rows(char game) {

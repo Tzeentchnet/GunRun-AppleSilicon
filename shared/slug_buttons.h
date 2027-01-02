@@ -26,8 +26,9 @@ void slug_pads_players(char (*guid)[33], int connected, const int *at, int seats
  * states (bindings.h's kStateActions), Quit to launcher and the other hotkeys (kHotActions) */
 #define SLUG_BIND_NAMES                                                                                                \
     "rewind", "point_back", "point_set", "fast_forward", "point_replay", "state_save", "state_load",                   \
-        "state_slot_prev", "state_slot_next", "quit", "pause", "step", "run_record", "screenshot", "test", "service"
-enum { SLUG_BIND_STATES = 5, SLUG_BIND_PAUSE = 10, SLUG_BIND_STEP, SLUG_BIND_RECORD, SLUG_BIND_SHOT, SLUG_BIND_TEST, SLUG_BIND_SERVICE, SLUG_BINDS };
+        "state_slot_prev", "state_slot_next", "quit", "pause", "step", "run_record", "screenshot", "test", "service",    \
+        "debug_menu"
+enum { SLUG_BIND_STATES = 5, SLUG_BIND_PAUSE = 10, SLUG_BIND_STEP, SLUG_BIND_RECORD, SLUG_BIND_SHOT, SLUG_BIND_TEST, SLUG_BIND_SERVICE, SLUG_BIND_DEBUG, SLUG_BINDS };
 
 /* The panel's */
 enum { SBE_KEY, SBE_KEY_UP, SBE_PAD, SBE_PAD_UP, SBE_AXIS, SBE_MOVE, SBE_LEFT, SBE_RIGHT };

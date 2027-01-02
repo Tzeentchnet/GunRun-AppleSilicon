@@ -85,7 +85,11 @@ public:
         const auto now = std::chrono::steady_clock::now();
         if (lost) {
             // again at once; gone twice within a few seconds: not until something changes
+#ifdef __ANDROID__ // It is gone each time another app was in front
+            const bool twice = now - lost_ < std::chrono::seconds(1);
+#else
             const bool twice = now - lost_ < std::chrono::seconds(5);
+#endif
             lost_ = now;
             Ask();
             if (twice) {
@@ -121,9 +125,6 @@ public:
 
     std::string Description() const {
         const std::string what = SlugHdrFeature()[0].description;
-#ifdef __APPLE__
-        return "HDR doesn't work on a Mac yet, so the picture is the normal one.";
-#endif
         if (offer_ == slughdr::Offer::No) {
             return "This screen has no HDR, so the picture is the normal one. " + what;
         }
@@ -131,7 +132,15 @@ public:
             return "This screen has HDR, but it's switched off in Windows (Settings, System, Display). Until it's on, "
                    "the picture is the normal one.";
         }
+#ifdef __APPLE__
         if (on_ && !refused_.empty()) {
+            return "HDR couldn't be used: " + refused_ + ". The picture is the normal one.";
+        }
+#endif
+        if (on_ && !refused_.empty()) {
+#ifdef __ANDROID__
+            return "HDR couldn't be used: " + refused_ + ". The picture is the normal one.";
+#endif
             return "HDR couldn't be used: " + refused_ +
                 ". The picture is the normal one. On a Steam Deck it needs the OLED model, Game Mode, and HDR on in "
                 "Steam's Display settings.";

@@ -22,6 +22,8 @@ Flycast as in https://github.com/PocketLucho/Dolphin-Blue---Recomp, commit 9ec0c
  core/oslib/i18n.cpp                |  273 +------
  core/rend/gles/gles.cpp            |   31 +
  core/rend/transform_matrix.cpp     |   10 +-
+ core/stdclass.cpp                  |    2 +-
+ core/stdclass.h                    |    6 +++++-
  core/ui/gui.cpp                    |   10 +
  core/ui/vnba/vnba_menu_flycast.cpp |   28 +
  shell/libretro/libretro.cpp        |   12 +
@@ -29,7 +31,7 @@ Flycast as in https://github.com/PocketLucho/Dolphin-Blue---Recomp, commit 9ec0c
  shell/libretro/link.T              |    3 +-
  vnba/builder/Makefile              |    5 +-
  vnba/tools/mingw-toolchain.cmake   |    7 +-
- 29 files changed, 988 insertions(+), 3237 deletions(-)
+ 31 files changed, 994 insertions(+), 3239 deletions(-)
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 187d6eb..7e7c963 100644
 --- a/CMakeLists.txt
@@ -4728,6 +4730,37 @@ index 847cbd3..497155d 100644
  		}
  		else
  		{
+diff --git a/core/stdclass.cpp b/core/stdclass.cpp
+--- a/core/stdclass.cpp
++++ b/core/stdclass.cpp
+@@ -208,7 +208,7 @@
+     state = false;
+ }
+ 
+-#if defined(__ANDROID__) && (HOST_CPU == CPU_ARM64 || HOST_CPU == CPU_X64)
++#if (defined(__ANDROID__) && (HOST_CPU == CPU_ARM64 || HOST_CPU == CPU_X64)) || (defined(__linux__) && HOST_CPU == CPU_ARM64)
+ const unsigned long PAGE_SIZE = (unsigned long)sysconf(_SC_PAGESIZE);
+ #endif
+ 
+diff --git a/core/stdclass.h b/core/stdclass.h
+--- a/core/stdclass.h
++++ b/core/stdclass.h
+@@ -17,10 +17,14 @@
+ #if defined(__ANDROID__)
+ #undef PAGE_MASK
+ #endif
+-#if defined(__ANDROID__) && (HOST_CPU == CPU_ARM64 || HOST_CPU == CPU_X64)
++#if (defined(__ANDROID__) && (HOST_CPU == CPU_ARM64 || HOST_CPU == CPU_X64)) || (defined(__linux__) && HOST_CPU == CPU_ARM64)
+ #undef PAGE_SIZE
+ extern const unsigned long PAGE_SIZE;
++#ifdef __ANDROID__
+ #define MAX_PAGE_SIZE 16384
++#else
++#define MAX_PAGE_SIZE 65536
++#endif
+ #elif defined(__APPLE__) && defined(__aarch64__)
+ #define PAGE_SIZE 16384
+ #elif !defined(PAGE_SIZE)
 diff --git a/core/ui/gui.cpp b/core/ui/gui.cpp
 index c5b404f..d0d741d 100644
 --- a/core/ui/gui.cpp
